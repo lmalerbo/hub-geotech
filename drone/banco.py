@@ -7,6 +7,7 @@ import requests
 from shapely import wkt as shapely_wkt
 
 from drone.config import RAIZ
+from drone.erros import ErroGeracao
 
 sys.path.insert(0, str(RAIZ / 'ingestao'))
 from comum import Hub, agora_iso, carregar_env  # noqa: E402,F401  (carregar_env é reexportado para o agente)
@@ -38,8 +39,10 @@ class DroneBanco(Hub):
             raise RuntimeError(f'Fazenda {cod_faz} não existe em hub.fazendas')
         return r[0]
 
+    # As leituras de geometria usam funções que devolvem tudo numa resposta só (uma lista): a API
+    # do Supabase corta em 1000 linhas, e uma função com uma linha por feição perdia o resto sem aviso.
     def obstaculos_vigentes(self, cod_faz):
-        linhas = self.rpc('drone_obstaculos_vigentes', {'p_cod_faz': cod_faz}) or []
+        linhas = self.rpc('drone_obstaculos_vigentes_lista', {'p_cod_faz': cod_faz}) or []
         geoms, versoes = {}, {}
         for l in linhas:
             geoms.setdefault(l['classe_m'], []).append(shapely_wkt.loads(l['wkt']))
@@ -48,8 +51,14 @@ class DroneBanco(Hub):
         return geoms, list(versoes.values())
 
     def infestacao(self, infestacao_id) -> list:
-        return [shapely_wkt.loads(l['wkt'])
-                for l in self.rpc('drone_infestacao_wkt', {'p_infestacao_id': infestacao_id}) or []]
+        geoms = [shapely_wkt.loads(w)
+                 for w in self.rpc('drone_infestacao_wkts', {'p_infestacao_id': infestacao_id}) or []]
+        r = self.selecionar('drone_infestacoes', 'n_feicoes', {'id': f'eq.{infestacao_id}'})
+        esperado = (r[0]['n_feicoes'] or 0) if r else len(geoms)
+        if len(geoms) != esperado:   # nunca gerar com parte das manchas
+            raise ErroGeracao(f'A infestação chegou incompleta ao gerador: {len(geoms)} de {esperado} manchas. '
+                              'Gere de novo; se repetir, avise o responsável pelo servidor Geo.')
+        return geoms
 
     def ultima_infestacao(self, solicitacao_id):
         r = self.selecionar('drone_infestacoes', 'id',
@@ -135,7 +144,7 @@ class DroneBanco(Hub):
         return r[0]['numero'] + 1 if r else 0
 
     def talhoes_vigentes(self, cod_faz, documento):
-        linhas = self.rpc('drone_talhoes_vigentes', {'p_cod_faz': cod_faz, 'p_documento': documento}) or []
+        linhas = self.rpc('drone_talhoes_vigentes_lista', {'p_cod_faz': cod_faz, 'p_documento': documento}) or []
         itens = {l['talhao_num']: {'geom': shapely_wkt.loads(l['wkt']), 'area_ha': float(l['area_ha']),
                                    'origem': l['origem'], 'desde_rev': l['desde_rev']} for l in linhas}
         return itens, (linhas[0]['revisao_em'] if linhas else None)
@@ -145,7 +154,7 @@ class DroneBanco(Hub):
         self.rpc('drone_gravar_geracao_talhoes', {'p_geracao_id': geracao_id, 'p_talhoes': itens_para_json(itens)})
 
     def ajuste(self, envio_id) -> list:
-        return [shapely_wkt.loads(l['wkt']) for l in self.rpc('drone_ajuste_wkt', {'p_envio_id': envio_id}) or []]
+        return [shapely_wkt.loads(w) for w in self.rpc('drone_ajuste_wkts', {'p_envio_id': envio_id}) or []]
 
     def publicar_revisao(self, cod_faz, documento, motivo, numero, arquivos, geracao_id=None, legado=False,
                          talhoes=None) -> int:
