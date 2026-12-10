@@ -162,6 +162,14 @@ function drAssinaturas(info,geo,doc){
     obst:drAssinaturaObst(info.obst),
     mapa:JSON.stringify([doc,geo.features])};
 }
+// O que o mapa pinta: na conferência (est 'previa'), o preenchimento é a prévia da geração atual e a
+// aplicação vigente vira só contorno, para comparar; fora dela, a vigente como sempre.
+// previa = {gerId, feature} carregado de hub.drone_previa_geom (feature null = prévia sem área).
+function drCamadasAplicacao(geo,doc,est,previa,gerId){
+  const vigente=(geo.features||[]).filter(f=>f.properties.camada===doc),fc=fs=>({type:'FeatureCollection',features:fs});
+  if(est!=='previa'||!previa||previa.gerId!==gerId)return{apl:fc(vigente),vig:fc([])};
+  return{apl:fc(previa.feature?[previa.feature]:[]),vig:fc(vigente)};
+}
 function drPartesMudadas(antes,agora){return Object.keys(agora).filter(k=>!antes||antes[k]!==agora[k]);}
 function drRespostaValida(codPedido,codAtual){return codPedido===codAtual;}
 function drOcupado(info,ger){

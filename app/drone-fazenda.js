@@ -106,10 +106,28 @@ function drEsqueleto(){
 function drMapaAtualizar(){
   const m=DR.mapa;if(!m||!m.getSource('tal'))return;
   m.getSource('tal').setData({type:'FeatureCollection',features:DR.geo.features.filter(f=>f.properties.camada==='talhao')});
-  m.getSource('apl').setData({type:'FeatureCollection',features:DR.geo.features.filter(f=>f.properties.camada===DR.doc)});
+  const c=drCamadasMapa();DR.modoMapa=c.modo;
+  m.getSource('apl').setData(c.apl);m.getSource('vig').setData(c.vig);
   m.setPaintProperty('apl-f','fill-color',DR_COR[DR.doc]);
   const leg=document.getElementById('dr-leg-apl');if(leg)leg.style.background=DR_COR[DR.doc];
   drAtualizarSelecaoMapa();
+}
+// Fontes 'apl'/'vig' conforme o estado (drCamadasAplicacao); modo muda quando a prévia entra ou sai.
+function drCamadasMapa(){
+  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:true}),gerId=ger?ger.id:null;
+  const c=drCamadasAplicacao(DR.geo,DR.doc,est,DR.previa,gerId);
+  return{...c,modo:c.vig.features.length||est==='previa'&&DR.previa&&DR.previa.gerId===gerId?'previa-'+gerId:'vigente'};
+}
+// Na conferência busca a área da prévia uma vez por geração e redesenha o mapa; fora dela volta à vigente.
+function drPreviaMapa(est,ger){
+  if(est==='previa'&&ger&&(!DR.previa||DR.previa.gerId!==ger.id)&&DR.previaCarregando!==ger.id){
+    const id=DR.previaCarregando=ger.id;
+    drRpc('drone_previa_geom',{p_geracao_id:id})
+      .then(f=>{if(DR.previaCarregando!==id)return;DR.previa={gerId:id,feature:f||null};drMapaAtualizar();drMapaUi();})
+      .catch(e=>drErro(e))
+      .finally(()=>{if(DR.previaCarregando===id)DR.previaCarregando=null;});
+  }
+  if(DR.mapa&&DR.mapa.getSource('vig')&&drCamadasMapa().modo!==DR.modoMapa)drMapaAtualizar();
 }
 function drMapaDescartar(){
   drPulsarGeracao(false);
@@ -200,13 +218,15 @@ function drMapaCriar(){
   m.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
   m.on('load',()=>{
     const fc={type:'FeatureCollection',features:DR.geo.features.filter(f=>f.properties.camada==='talhao')};
-    const apl={type:'FeatureCollection',features:DR.geo.features.filter(f=>f.properties.camada===DR.doc)};
+    const c=drCamadasMapa();DR.modoMapa=c.modo;
     m.addSource('tal',{type:'geojson',data:fc,promoteId:'talhao'});
-    m.addSource('apl',{type:'geojson',data:apl});
+    m.addSource('apl',{type:'geojson',data:c.apl});
+    m.addSource('vig',{type:'geojson',data:c.vig});
     m.addLayer({id:'tal-f',type:'fill',source:'tal',paint:{'fill-color':['case',
       ['boolean',['feature-state','rem'],false],'#fbe0e0',['boolean',['feature-state','sel'],false],'#d9defc',
       ['==',['get','status'],'sem_projeto'],DR_COR.sem,'#ffffff']}});
     m.addLayer({id:'apl-f',type:'fill',source:'apl',paint:{'fill-color':DR_COR[DR.doc],'fill-opacity':.75}});
+    m.addLayer({id:'vig-l',type:'line',source:'vig',paint:{'line-color':'#1f2a30','line-width':1.5,'line-dasharray':[2,2]}});   // vigente na conferência
     m.addLayer({id:'tal-l',type:'line',source:'tal',paint:{'line-color':['case',
       ['boolean',['feature-state','rem'],false],DR_COR.rem,['boolean',['feature-state','sel'],false],DR_COR.sel,
       ['boolean',['feature-state','ger'],false],DR_COR.sel,
@@ -381,9 +401,15 @@ function drDicaHtml(est){
 function drLegendaHtml(est){
   const sw=(cor,borda,t)=>`<span><i style="background:${cor};border-color:${borda}"></i>${t}</span>`;
   const dot=c=>`<span><i class="dr-bola" style="background:${DR_OBS_COR[c]}"></i>${c} m</span>`;
+  if(est==='previa'){
+    const {ger}=drAtual(),x=DR.geo[DR.doc],pronta=DR.previa&&ger&&DR.previa.gerId===ger.id;
+    const prev=pronta?sw(DR_COR[DR.doc],'#1f2a30',`prévia Rev${drRevProx(DR.doc)}`):'<span>carregando a prévia no mapa…</span>';
+    const vig=x?`<span><i style="background:none;border:1.5px dashed #1f2a30;box-sizing:border-box"></i>vigente (Rev${x.revisao})</span>`:'';
+    const novo=DR.doc==='normal'?`<span><i style="background:none;border:2.5px solid #2f7a3e;box-sizing:border-box"></i>novo nesta prévia</span>`:'';
+    return prev+vig+novo+dot(15)+dot(25)+dot(50);
+  }
   if(DR.doc==='catacao')return sw(DR_COR.catacao,'#1f2a30','Catação vigente'+(DR.geo.catacao?` (Rev${DR.geo.catacao.revisao})`:''));
-  const vig=sw(DR_COR.normal,'#1f2a30',est==='previa'?'já publicado':'aplicação vigente');
-  if(est==='previa')return `<span><i style="background:none;border:2.5px solid #2f7a3e;box-sizing:border-box"></i>novo nesta prévia</span>`+vig+dot(15)+dot(25)+dot(50);
+  const vig=sw(DR_COR.normal,'#1f2a30','aplicação vigente');
   return vig+sw(DR_COR.sem,'#1f2a30','sem projeto')+sw('#d9defc',DR_COR.sel,'na revisão')+sw('#fff',DR_COR.fora,'fora da Base');
 }
 // Barra de ferramentas, dica, Camadas e legenda dependem do estado do painel (drEstadoPainel).
@@ -396,6 +422,7 @@ function drMapaUi(){
     ferr.innerHTML=est==='montando'?drFerramentasHtml():''; // esc-ok
     if(foco>=0)ferr.querySelectorAll('button')[foco]?.focus();
   }
+  drPreviaMapa(est,ger);
   const dica=document.getElementById('dr-dica');
   if(dica){const t=drDicaHtml(est);dica.hidden=!t;dica.innerHTML=t;} // esc-ok
   const cam=document.getElementById('dr-camadas');

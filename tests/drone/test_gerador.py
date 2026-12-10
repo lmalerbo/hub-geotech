@@ -154,3 +154,22 @@ def test_obstaculo_mais_antigo_em_outro_fuso_nao_alerta(base, tmp_path):
          'escopo': {'incluir': [{'talhao': 1, 'fonte': 'sistema'}], 'remover': []}}
     r = processar(g, B(), base, tmp_path / 'w', datetime.date(2026, 10, 8))
     assert not any('atualizados depois' in a for a in r['alertas'])
+
+
+def test_catacao_nao_alerta_talhao_sem_infestacao(base, tmp_path):
+    # mancha só no talhão 1: o talhão 2 não tem o que aplicar e não é alerta
+    b = BancoFalso('catacao', obstaculos={15: [], 25: [], 50: []}, infestacao=[box(40, 40, 60, 60)])
+    r = processar({'id': 8, 'solicitacao_id': 9, 'infestacao_id': 1}, b, base, tmp_path / 'w',
+                  datetime.date(2026, 10, 2))
+    assert not any(a.startswith('Talhão') for a in r['alertas'])
+
+
+def test_catacao_alerta_talhao_com_infestacao_cortada_por_obstaculo(base, tmp_path):
+    # obstáculo de 15 m no meio da mancha do talhão 1 tira quase toda a área infestada
+    b = BancoFalso('catacao', obstaculos={15: [Point(50, 50)], 25: [], 50: []},
+                   infestacao=[box(45, 45, 55, 55), box(140, 40, 160, 60)])
+    r = processar({'id': 9, 'solicitacao_id': 9, 'infestacao_id': 1}, b, base, tmp_path / 'w',
+                  datetime.date(2026, 10, 2))
+    talhoes = [a for a in r['alertas'] if a.startswith('Talhão')]
+    assert len(talhoes) == 1 and talhoes[0].startswith('Talhão 1:')
+    assert 'infestados' in talhoes[0]

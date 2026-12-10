@@ -3,6 +3,7 @@ import datetime
 from pathlib import Path
 
 from shapely.ops import unary_union
+from shapely.validation import make_valid
 
 from drone.base_talhoes import talhoes_da_fazenda
 from drone.erros import ErroGeracao
@@ -16,12 +17,20 @@ def _dt(s):
     return datetime.datetime.fromisoformat(str(s).replace('Z', '+00:00'))
 
 
-def alertas(recorte, versoes, params, hoje, infestacao_fora=False, so_talhoes=None) -> list:
+def alertas(recorte, versoes, params, hoje, infestacao_fora=False, so_talhoes=None, infestado_ha=None) -> list:
+    """infestado_ha (catação): {talhão: ha infestados}. Na catação o normal é aplicar só onde há mancha,
+    então o alerta compara o aplicável com a área infestada do talhão, não com o talhão inteiro."""
     msgs = []
     minimo = float(params['alerta_aproveitamento_min'])
     for t in recorte.por_talhao:
         if so_talhoes is not None and t['talhao'] not in so_talhoes:
             continue                                     # talhão sem projeto (Normal incompleta): não é alerta
+        if infestado_ha is not None:
+            inf = infestado_ha.get(t['talhao'], 0)
+            if inf > 0 and t['aplicavel_ha'] < minimo * inf:   # obstáculos cortaram a maior parte das manchas
+                msgs.append(f"Talhão {t['talhao']}: aplicável {t['aplicavel_ha']:.2f} ha de {inf:.2f} ha infestados "
+                            f"(abaixo de {minimo:.0%}; o resto caiu nos obstáculos).")
+            continue
         if t['area_prod'] > 0 and t['aplicavel_ha'] < minimo * t['area_prod']:
             msgs.append(f"Talhão {t['talhao']}: aplicável {t['aplicavel_ha']:.2f} ha de {t['area_prod']:.2f} ha "
                         f"(abaixo de {minimo:.0%}).")
@@ -52,7 +61,7 @@ def processar(geracao: dict, banco, base: tuple, pasta: Path, hoje: datetime.dat
 
     revisao = banco.proximo_numero(cod, tipo)   # só leitura: o projeto nasce na publicação
     buffers = uniao_buffers(obst, distancias)
-    extras, cob, fora = [], None, False
+    extras, cob, fora, infestado_ha = [], None, False, None
     agrupar = float(params.get('agrupar_infestacao_m', 20))
     folga = float(params.get('folga_infestacao_m', 5))
     if tipo == 'normal':
@@ -77,7 +86,10 @@ def processar(geracao: dict, banco, base: tuple, pasta: Path, hoje: datetime.dat
         if not geracao.get('infestacao_id'):
             raise ErroGeracao('Catação sem shape de infestação: envie a infestação antes de gerar.')
         infest = banco.infestacao(geracao['infestacao_id'])
-        fora = not blocos_catacao(infest, agrupar, folga).difference(unary_union(list(talhoes.geometry))).is_empty
+        blocos = blocos_catacao(infest, agrupar, folga)
+        fora = not blocos.difference(unary_union(list(talhoes.geometry))).is_empty
+        infestado_ha = {int(t['TALHAO']): make_valid(t.geometry).intersection(blocos).area / 1e4
+                        for _, t in talhoes.iterrows()}
         recorte = recortar(talhoes, buffers, infestacao=infest, agrupar=agrupar, folga=folga)
         itens = dividir_por_talhao(recorte.area, talhoes, 'sistema', revisao)
     banco.gravar_geracao_talhoes(geracao['id'], itens)
@@ -100,7 +112,8 @@ def processar(geracao: dict, banco, base: tuple, pasta: Path, hoje: datetime.dat
         'resumo': {'por_talhao': recorte.por_talhao, 'area_total_ha': recorte.area_total_ha,
                    'aplicacao_ha': recorte.aplicacao_ha, 'cobertura_pct': cob},
         'alertas': alertas(recorte, versoes, params, hoje, fora,
-                           so_talhoes=set(itens) if tipo == 'normal' else None) + extras,
+                           so_talhoes=set(itens) if tipo == 'normal' else None,
+                           infestado_ha=infestado_ha) + extras,
         'previa_zip': banco.subir_previa(zip_, f'{destino}/{cod}.zip'),
         'previa_pdf': banco.subir_previa(pdf, f'{destino}/{cod}.pdf'),
     }

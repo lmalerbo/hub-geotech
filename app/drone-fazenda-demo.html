@@ -82,6 +82,11 @@ function DM_info(){
   const sols=[{id:1,tipo:'normal',status:comGer?'em_elaboracao':'solicitado',observacao:'Completar talhões do bloco norte',
     solicitante_id:'u2',data_desejada:'2026-11-05',criado_em:ago(2*86400)}];
   const envios=[],ger=[];
+  if(e==='catacao-previa'){   // prévia da catação pronta: o mapa pinta a prévia, a vigente fica tracejada
+    sols.push({id:2,tipo:'catacao',status:'em_elaboracao',observacao:null,solicitante_id:'u2',data_desejada:null,criado_em:ago(5*3600)});
+    ger.push({id:12,solicitacao_id:2,escopo:null,alertas:['Talhão 5: aplicável 0.20 ha de 1.10 ha infestados (abaixo de 30%; o resto caiu nos obstáculos).'],
+      erro:null,previa_pdf:null,publicar_pedido_em:null,publicacao_erro:null,resumo:{aplicacao_ha:20.6},status:'pronta',iniciado_em:ago(1400),pedido_em:ago(1500)});
+  }
   if(e==='catacao-enviada'){
     sols.push({id:2,tipo:'catacao',status:'solicitado',observacao:null,solicitante_id:'u2',data_desejada:null,criado_em:ago(5*3600)});
     envios.push({id:2,tipo:'infestacao',status:'ok',erro:null,enviado_em:ago(1800),classe_m:null,arquivos:DM_ARQS_INF});
@@ -113,6 +118,11 @@ async function drCarregarFazenda(){
 async function drCarregarPainel(){}
 async function drRpc(nome){
   if(nome==='drone_obstaculos_mapa')return DM_obstMapa();
+  if(nome==='drone_previa_geom'){   // prévia maior que a vigente: manchas nos talhões 1, 2, 5, 9 e 10
+    const q=n=>{const i=n-1,x=-47.0+(i%4)*0.01,y=-21.0+Math.floor(i/4)*0.01;return[DM_quad(x+0.002,y+0.002,0.005)];};
+    await new Promise(r=>setTimeout(r,400));
+    return{type:'Feature',properties:{camada:'previa'},geometry:{type:'MultiPolygon',coordinates:[1,2,5,9,10].map(q)}};
+  }
   console.info('demo: '+nome);return null;
 }
 async function drSubirComProgresso(bucket,caminho){console.info('demo: envio desligado, nada subiu para '+caminho);throw new Error('Demo: nada é enviado.');}

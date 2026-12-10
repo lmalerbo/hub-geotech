@@ -497,3 +497,24 @@ test('Encerrar projeto só para quem edita, com projeto vigente e nenhum talhão
   assert.strictEqual(ctx.drPodeEncerrar({ normal: { revisao: 0 }, features: [fora, base] }, true), false);
   assert.strictEqual(ctx.drPodeEncerrar({ normal: null, catacao: null, features: [] }, true), false);
 });
+
+test('na conferência o mapa pinta a prévia e deixa a vigente só como contorno', () => {
+  const vig = { type: 'Feature', geometry: { type: 'Polygon', coordinates: [] }, properties: { camada: 'catacao' } };
+  const tal = { type: 'Feature', geometry: null, properties: { camada: 'talhao', talhao: 1 } };
+  const geo = { features: [tal, vig] };
+  const prev = { type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: [] }, properties: {} };
+  // prévia carregada: preenchimento = prévia, contorno = vigente
+  let c = ctx.drCamadasAplicacao(geo, 'catacao', 'previa', { gerId: 7, feature: prev }, 7);
+  assert.strictEqual(JSON.stringify(c.apl.features), JSON.stringify([prev]));
+  assert.strictEqual(JSON.stringify(c.vig.features), JSON.stringify([vig]));
+  // fora da conferência, ou prévia de outra geração: mapa como sempre
+  for (const [est, previa] of [['consulta', { gerId: 7, feature: prev }], ['previa', { gerId: 6, feature: prev }], ['previa', null]]) {
+    c = ctx.drCamadasAplicacao(geo, 'catacao', est, previa, 7);
+    assert.strictEqual(JSON.stringify(c.apl.features), JSON.stringify([vig]));
+    assert.strictEqual(JSON.stringify(c.vig.features), JSON.stringify([]));
+  }
+  // prévia vazia (geração sem área) não apaga a vigente do contorno
+  c = ctx.drCamadasAplicacao(geo, 'catacao', 'previa', { gerId: 7, feature: null }, 7);
+  assert.strictEqual(JSON.stringify(c.apl.features), JSON.stringify([]));
+  assert.strictEqual(JSON.stringify(c.vig.features), JSON.stringify([vig]));
+});
