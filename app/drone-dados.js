@@ -1,10 +1,10 @@
 // Drone: estado (DR), chamadas ao banco e regras puras. Carregado por index.html antes de drone-previa/inicio/fazenda.
 // Tela do Drone (spec Parte 2, §5): fila de trabalho + fazenda com mapa por talhão.
 const DR={painel:null,cod:null,geo:null,mapa:null,sel:new Map(),rem:new Set(),modoRemover:false,
-  doc:'normal',ajusteId:null,info:null};
+  doc:'normal',ajusteId:null,info:null,destaque:new Set(),notaCorrecao:null};
 const DR_ST={aguardando_obstaculos:'aguardando obstáculos',aguardando_infestacao:'aguardando infestação',
   solicitado:'solicitado',em_elaboracao:'em elaboração',devolvido:'devolvido'};
-const DR_COR={normal:'#a0694b',catacao:'#5b8c5a',sel:'#5b6ee8',rem:'#c23b3b',sem:'#e9ebef',fora:'#d4890a'};
+const DR_COR={normal:'#a0694b',catacao:'#5b8c5a',sel:'#5b6ee8',rem:'#c23b3b',sem:'#e9ebef',fora:'#d4890a',destaque:'#b02a2a'};
 
 // Movimento (app/motion.js). Os botões do Drone chamam as funções sem passar o
 // botão; ele é pego do evento do clique — antes de qualquer await/prompt, que
@@ -288,6 +288,29 @@ function drEscopo(sel,rem,ajusteId){
   if(inc.some(([,f])=>f==='shape')&&!ajusteId)throw new Error('Envie o shape de ajuste antes de gerar.');
   return{incluir:inc.map(([t,f])=>f==='shape'?{talhao:t,fonte:'shape',envio_id:ajusteId}:{talhao:t,fonte:'sistema'}),
     remover:[...rem].sort((a,b)=>a-b)};
+}
+// Erro de geração: de volta à montagem sem perder o que foi escolhido.
+// Números dos talhões que a mensagem de erro cita; [] para qualquer outra mensagem.
+function drTalhoesDoErro(msg){
+  const m=/(?:não cobre os talhões |Talhões que não existem na Base de hoje: )(\d+(?:, \d+)*)/.exec(msg||'');
+  return m?m[1].split(', ').map(Number):[];
+}
+// Inverso de drEscopo: a seleção da montagem a partir do escopo de uma geração (nulo vira tudo vazio).
+function drSelecaoDoEscopo(escopo){
+  const inc=(escopo&&escopo.incluir)||[],shape=inc.find(i=>i.fonte==='shape');
+  return{sel:new Map(inc.map(i=>[i.talhao,i.fonte])),rem:new Set((escopo&&escopo.remover)||[]),ajusteId:shape?shape.envio_id:null};
+}
+// Caixa [[x0,y0],[x1,y1]] dos talhões pedidos (Polygon e MultiPolygon); null se nenhum está no mapa.
+function drLimitesTalhoes(geo,talhoes){
+  const alvo=new Set(talhoes);let b=null;
+  const ponto=([x,y])=>{b=b?[[Math.min(b[0][0],x),Math.min(b[0][1],y)],[Math.max(b[1][0],x),Math.max(b[1][1],y)]]:[[x,y],[x,y]];};
+  const anda=c=>typeof c[0]==='number'?ponto(c):c.forEach(anda);
+  ((geo&&geo.features)||[]).filter(f=>f.properties.camada==='talhao'&&alvo.has(f.properties.talhao)).forEach(f=>anda(f.geometry.coordinates));
+  return b;
+}
+function drNotaCorrecao(talhoes){
+  return talhoes.length?'Corrija os talhões marcados em vermelho e gere de novo: '+talhoes.join(', ')+'.'
+    :'A seleção da tentativa anterior voltou. Confira e gere de novo.';
 }
 function drIndicadoresPrevia(resumo,vigente,doc){
   const n=x=>typeof x==='number'?x:null,r=resumo||{},v=vigente||{},normal=doc==='normal';

@@ -870,3 +870,101 @@ test('enviar obstáculo ou ajuste não leva p_gerar', async () => {
   assert.strictEqual(r.chamadas[0][0], 'drone_registrar_envio');
   assert.ok(!('p_gerar' in r.chamadas[0][1]));
 });
+
+// ── Erro sem perder a montagem ──
+test('talhões citados na mensagem de erro', () => {
+  assert.deepStrictEqual([...ctx.drTalhoesDoErro('O shape enviado não cobre os talhões 3, 10.')], [3, 10]);
+  assert.deepStrictEqual([...ctx.drTalhoesDoErro('Talhões que não existem na Base de hoje: 7.')], [7]);
+  assert.deepStrictEqual([...ctx.drTalhoesDoErro('A área de aplicação ficou vazia: o projeto ficaria sem nenhum talhão.')], []);
+  assert.deepStrictEqual([...ctx.drTalhoesDoErro(null)], []);
+});
+
+test('a seleção volta a partir do escopo da geração com erro', () => {
+  const escopo = { incluir: [{ talhao: 3, fonte: 'sistema' }, { talhao: 10, fonte: 'shape', envio_id: 55 }], remover: [6] };
+  const r = ctx.drSelecaoDoEscopo(escopo);
+  assert.deepStrictEqual([...r.sel].map(e => [...e]), [[3, 'sistema'], [10, 'shape']]);
+  assert.deepStrictEqual([...r.rem], [6]);
+  assert.strictEqual(r.ajusteId, 55);
+  assert.strictEqual(JSON.stringify(ctx.drEscopo(r.sel, r.rem, r.ajusteId)), JSON.stringify(escopo));
+  const v = ctx.drSelecaoDoEscopo(null);
+  assert.strictEqual(v.sel.size + v.rem.size, 0);
+  assert.strictEqual(v.ajusteId, null);
+});
+
+test('limites dos talhões para enquadrar o mapa', () => {
+  const quad = (t, x, y) => ({ type: 'Feature', properties: { camada: 'talhao', talhao: t },
+    geometry: { type: 'Polygon', coordinates: [[[x, y], [x + 1, y], [x + 1, y + 1], [x, y]]] } });
+  const multi = { type: 'Feature', properties: { camada: 'talhao', talhao: 12 },
+    geometry: { type: 'MultiPolygon', coordinates: [[[[30, 30], [31, 30], [31, 31], [30, 30]]], [[[40, 40], [41, 40], [41, 41], [40, 40]]]] } };
+  const geo = { type: 'FeatureCollection', features: [quad(3, 0, 0), quad(10, 5, 5), quad(6, 20, 20), multi] };
+  assert.strictEqual(JSON.stringify(ctx.drLimitesTalhoes(geo, [3, 10])), JSON.stringify([[0, 0], [6, 6]]));
+  assert.strictEqual(JSON.stringify(ctx.drLimitesTalhoes(geo, [12])), JSON.stringify([[30, 30], [41, 41]]));
+  assert.strictEqual(ctx.drLimitesTalhoes(geo, [99]), null);
+});
+
+test('nota depois de voltar para corrigir', () => {
+  assert.strictEqual(ctx.drNotaCorrecao([3, 10]), 'Corrija os talhões marcados em vermelho e gere de novo: 3, 10.');
+  assert.strictEqual(ctx.drNotaCorrecao([]), 'A seleção da tentativa anterior voltou. Confira e gere de novo.');
+});
+
+const solNormal = { id: 1, tipo: 'normal', status: 'em_elaboracao', criado_em: minReal(60) };
+const escopoErro = { incluir: [{ talhao: 3, fonte: 'sistema' }, { talhao: 10, fonte: 'shape', envio_id: 55 }], remover: [6] };
+const gerErro = { id: 11, solicitacao_id: 1, status: 'erro', erro: 'O shape enviado não cobre os talhões 3, 10.', escopo: escopoErro };
+
+test('painel de erro: Normal volta para a montagem; Catação reenvia os arquivos', () => {
+  montarDR({ doc: 'normal', sols: [solNormal], ger: [gerErro] });
+  const n = ctx.drPainel_erro(), tn = n.corpo + n.rodape;
+  assert.match(tn, /Corrigir e gerar de novo/);
+  assert.doesNotMatch(tn, /Descartar e montar de novo/);
+  montarDR({ doc: 'catacao', sols: [solCat], ger: [{ ...gerErro, id: 12, solicitacao_id: 2, escopo: null }] });
+  const c = ctx.drPainel_erro(), tc = c.corpo + c.rodape;
+  assert.match(tc, /Enviar outros arquivos/);
+  assert.match(tc, /Descartar/);
+  assert.doesNotMatch(tc, /Corrigir e gerar de novo/);
+});
+
+function prepararCorrecao({ falha = false, escopo = escopoErro } = {}) {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], ger: [{ ...gerErro, escopo }] });
+  const chamadas = [], erros = [], fases = [];
+  ctx.window = {};
+  ctx.document = { createElement: () => ({}), getElementById: () => null };
+  ctx.Mo = { ocupado: () => async () => {} };
+  ctx.drRpc = async (n, a) => { chamadas.push([n, a]); if (falha) throw new Error('sem rede'); return null; };
+  ctx.drCarregarFazenda = async () => { fases.push('recarregou'); };
+  ctx.drCarregarPainel = () => {};
+  ctx.drPainelLateral = () => { fases.push('painel'); };
+  ctx.drErro = e => erros.push(String(e.message || e));
+  D.sel = new Map([[99, 'sistema']]); D.rem = new Set(); D.ajusteId = null; D.mapa = null;
+  D.destaque = new Set(); D.notaCorrecao = null;
+  return { D, chamadas, erros, fases };
+}
+
+test('corrigir erro: descarta, recarrega e devolve a seleção da tentativa com os talhões destacados', async () => {
+  const r = prepararCorrecao();
+  await ctx.drCorrigirErro();
+  assert.strictEqual(JSON.stringify(r.chamadas), JSON.stringify([['drone_descartar', { p_geracao_id: 11 }]]));
+  assert.deepStrictEqual([...r.D.sel].map(e => [...e]), [[3, 'sistema'], [10, 'shape']]);
+  assert.deepStrictEqual([...r.D.rem], [6]);
+  assert.strictEqual(r.D.ajusteId, 55);
+  assert.deepStrictEqual([...r.D.destaque], [3, 10]);
+  assert.strictEqual(r.D.notaCorrecao, 'Corrija os talhões marcados em vermelho e gere de novo: 3, 10.');
+  assert.deepStrictEqual(r.fases, ['recarregou', 'painel']);
+});
+
+test('corrigir erro: se o descarte falhar, a seleção não muda e o erro aparece', async () => {
+  const r = prepararCorrecao({ falha: true });
+  await ctx.drCorrigirErro();
+  assert.deepStrictEqual([...r.D.sel].map(e => [...e]), [[99, 'sistema']]);
+  assert.strictEqual(r.D.notaCorrecao ?? null, null);
+  assert.strictEqual(r.erros.length, 1);
+  assert.deepStrictEqual(r.fases, []);
+});
+
+test('corrigir erro de geração antiga (sem escopo): não quebra e volta com a seleção vazia', async () => {
+  const r = prepararCorrecao({ escopo: null });
+  await ctx.drCorrigirErro();
+  assert.strictEqual(r.erros.length, 0);
+  assert.strictEqual(r.D.sel.size + r.D.rem.size, 0);
+  assert.strictEqual(r.D.ajusteId, null);
+  assert.deepStrictEqual([...r.D.destaque], [3, 10]);
+});

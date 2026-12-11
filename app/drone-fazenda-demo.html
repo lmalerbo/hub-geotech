@@ -77,6 +77,7 @@ function DM_obstMapa(){
     {type:'Feature',properties:{camada:'buffer',classe:50},geometry:{type:'Polygon',coordinates:[DM_quad(-47.008,-20.976,0.003)]}}
   ]};
 }
+var DM_DESCARTADO=false;   // drone_descartar na demo: a geração com erro some e a montagem volta
 function DM_info(){
   const e=ESTADO,comGer=['gerando','previa','publicando','erro'].includes(e),ob=Q.get('obst');
   const sols=[{id:1,tipo:'normal',status:comGer?'em_elaboracao':'solicitado',observacao:'Completar talhões do bloco norte',
@@ -115,7 +116,7 @@ function DM_info(){
   if(e==='gerando')ger.push({...base,status:'processando',pedido_em:ago(72),iniciado_em:ago(70)});
   if(e==='previa')ger.push({...base,status:'pronta',alertas:DM_ALERTAS,resumo:{aplicacao_ha:412.8,cobertura_pct:94},pedido_em:ago(1500),iniciado_em:ago(1400)});
   if(e==='publicando')ger.push({...base,status:'pronta',alertas:DM_ALERTAS,resumo:{aplicacao_ha:412.8,cobertura_pct:94},pedido_em:ago(1500),iniciado_em:ago(1400),publicar_pedido_em:ago(30)});
-  if(e==='erro')ger.push({...base,status:'erro',erro:'Shape de ajuste sem feições dentro do talhão 10.',pedido_em:ago(900),iniciado_em:ago(890)});
+  if(e==='erro'&&!DM_DESCARTADO)ger.push({...base,status:'erro',erro:'O shape enviado não cobre os talhões 3, 10.',pedido_em:ago(900),iniciado_em:ago(890)});
   const obst=[{classe_m:15,versao:4,enviado_em:'2026-09-18T12:00:00Z',n_feicoes:14},{classe_m:25,versao:3,enviado_em:'2026-09-18T12:00:00Z',n_feicoes:6},
     {classe_m:50,versao:2,enviado_em:ob==='velho'?'2023-03-12T10:00:00Z':'2026-08-02T12:00:00Z',n_feicoes:22}];
   const revs=[{numero:2,documento:'normal',motivo:'Ajuste de talhões do bloco sul',criado_em:'2026-09-30T12:00:00Z'},
@@ -138,6 +139,7 @@ async function drCarregarFazenda(){
 async function drCarregarPainel(){}
 async function drRpc(nome){
   if(nome==='drone_obstaculos_mapa')return DM_obstMapa();
+  if(nome==='drone_descartar'){DM_DESCARTADO=true;return null;}
   if(nome==='drone_previa_geom'){   // prévia maior que a vigente: manchas nos talhões 1, 2, 5, 9 e 10
     const q=n=>{const i=n-1,x=-47.0+(i%4)*0.01,y=-21.0+Math.floor(i/4)*0.01;return[DM_quad(x+0.002,y+0.002,0.005)];};
     await new Promise(r=>setTimeout(r,400));

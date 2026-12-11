@@ -7,7 +7,7 @@ if(document.addEventListener)document.addEventListener('visibilitychange',()=>{
 
 async function drAbrirFazenda(cod,doc){
   droFechar(true);
-  DR.cod=cod;DR.doc=doc||'normal';DR.info=DR.geo=null;DRP.gerando.clear();DR.obstGeo=null;DR.obstAss=null;DR.obstLigarAoFim=false;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.modoRemover=false;DR.ajusteId=null;
+  DR.cod=cod;DR.doc=doc||'normal';DR.info=DR.geo=null;DRP.gerando.clear();DR.obstGeo=null;DR.obstAss=null;DR.obstLigarAoFim=false;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.modoRemover=false;DR.ajusteId=null;DR.destaque=new Set();DR.notaCorrecao=null;
   drPollParar();drMapaDescartar();DR.ass=null;
   const pnl=document.getElementById('dr-faz');
   DR.voo=null;
@@ -79,7 +79,7 @@ function drRedesenhar(){
   DR.ass=ass;drDesenhar(partes);
 }
 // Troca Normal/Catação: o mapa fica, só as fontes e a cor mudam.
-function drTrocarDoc(doc){if(doc===DR.doc)return;DR.doc=doc;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;drMarcarFora();drRedesenhar();}
+function drTrocarDoc(doc){if(doc===DR.doc)return;DR.doc=doc;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.destaque=new Set();DR.notaCorrecao=null;drMarcarFora();drRedesenhar();drAtualizarSelecaoMapa();}
 function drMarcarFora(){
   const {sol,ger}=drAtual();
   DR.foraMarcado=drMarcarForaDaBase(DR.geo,drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()}),DR.rem,DR.foraMarcado);
@@ -254,6 +254,8 @@ function drMapaCriar(){
       'line-width':['case',['boolean',['feature-state','novo'],false],2.5,['case',['any',['boolean',['feature-state','sel'],false],['boolean',['feature-state','rem'],false],
         ['boolean',['feature-state','ger'],false],['==',['get','status'],'fora_da_base']],2,0.6]],
       'line-opacity':1}});
+    m.addLayer({id:'tal-destaque',type:'line',source:'tal',paint:{'line-color':DR_COR.destaque,'line-width':3,   // talhões citados no erro da geração
+      'line-opacity':['case',['boolean',['feature-state','destaque'],false],1,0]}});
     m.addLayer({id:'tal-t',type:'symbol',source:'tal',layout:{'text-field':['to-string',['get','talhao']],
       'text-font':['Open Sans Semibold'],'text-size':11},paint:{'text-color':'#1f2a30','text-halo-color':'#fff','text-halo-width':1.5}});
     const b=new maplibregl.LngLatBounds();
@@ -274,7 +276,7 @@ function drAtualizarSelecaoMapa(){
     novos=new Set(ger&&ger.status==='pronta'?((ger.escopo&&ger.escopo.incluir)||[]).map(i=>i.talhao):[]);
   DR.geo.features.filter(f=>f.properties.camada==='talhao').forEach(f=>{
     const n=f.properties.talhao;
-    m.setFeatureState({source:'tal',id:n},{sel:DR.sel.has(n),rem:DR.rem.has(n),ger:gerando.has(n),novo:novos.has(n)});
+    m.setFeatureState({source:'tal',id:n},{sel:DR.sel.has(n),rem:DR.rem.has(n),ger:gerando.has(n),novo:novos.has(n),destaque:DR.destaque.has(n)});
   });
 }
 
@@ -489,7 +491,8 @@ function drPainel_montando(){
       <small>.shp + .shx + .dbf + .prj, ou .zip</small><small>${esc(drRotuloShape(ev))}</small>${ev&&ev.status==='erro'?`<span class="dr-err">${esc(ev.erro)}</span>`:''}</button>`:'';
   const n=inc.length+rem.length;
   return{sobre:'Nova revisão',titulo:`Normal · Rev${drRevProx('normal')}`,
-    corpo:`<div class="dr-cab-ln"><h3>Incluir ou refazer <span>· ${drPlural(inc.length,'talhão','talhões')}</span></h3>${inc.length?`<span>${fmtNum(soma)} ha</span>`:''}</div>
+    corpo:`${DR.notaCorrecao?`<div class="dr-nota" role="status"><span aria-hidden="true" class="ico">error</span><span>${esc(DR.notaCorrecao)}</span></div>`:''}
+      <div class="dr-cab-ln"><h3>Incluir ou refazer <span>· ${drPlural(inc.length,'talhão','talhões')}</span></h3>${inc.length?`<span>${fmtNum(soma)} ha</span>`:''}</div>
       ${linhas||'<p class="dr-msg-l">Nenhum talhão. Clique no mapa.</p>'}
       ${solta}
       <div class="dr-cab-ln"><h3>Remover <span>· ${rem.length?drPlural(rem.length,'talhão','talhões'):'nenhum'}</span></h3></div>
@@ -598,7 +601,10 @@ function drPainel_erro(){
   const {ger}=drAtual();
   return{sobre:`${drNomeDoc(DR.doc)} · Rev${drRevProx(DR.doc)}`,titulo:'Erro na geração',
     corpo:`<div class="dr-erro-caixa">${esc(ger.erro)}</div>`,
-    rodape:`<button class="dr-btn2" onclick="drDescartar(${Number(ger.id)})"><span aria-hidden="true" class="ico">restart_alt</span> Descartar e montar de novo</button>`};
+    rodape:DR.doc==='normal'
+      ?`<button class="dr-btn" onclick="drCorrigirErro()"><span aria-hidden="true" class="ico">edit</span> Corrigir e gerar de novo</button>`
+      :`<button class="dr-btn" onclick="drEnviar('infestacao')"><span aria-hidden="true" class="ico">upload_file</span> Enviar outros arquivos</button>
+        <button class="dr-btn2" onclick="drDescartar(${Number(ger.id)})"><span aria-hidden="true" class="ico">delete</span> Descartar</button>`};
 }
 
 function drPainel_consulta(){
@@ -712,7 +718,7 @@ async function drGerarNormal(){
     const escopo=drEscopo(DR.sel,DR.rem,DR.ajusteId);
     const sol=drAtual().sol?.id||await drRpc('drone_solicitar',{p_cod_faz:DR.cod,p_tipo:'normal',p_data_desejada:null,p_observacao:null});
     await drRpc('drone_pedir_geracao',{p_solicitacao_id:sol,p_escopo:escopo});
-    DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;
+    DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.destaque=new Set();DR.notaCorrecao=null;
     fim(true);
     await drCarregarFazenda();drCarregarPainel();
   }catch(e){fim(false);drErro(e);}
@@ -764,6 +770,28 @@ async function drDescartar(id){
     fim(true);
     await drCarregarFazenda();drCarregarPainel();
   }catch(e){fim(false);drErro(e);}
+}
+// Erro de geração na Normal: descarta a tentativa e volta para a montagem com a mesma seleção,
+// marcando em vermelho os talhões que o erro cita. Sem confirmação: a seleção volta inteira.
+async function drCorrigirErro(){
+  drLimparErro();
+  const {ger}=drAtual();if(!ger)return;
+  const volta=drSelecaoDoEscopo(ger.escopo),alvo=drTalhoesDoErro(ger.erro),btn=drBotao();
+  const fim=Mo.ocupado(btn);
+  try{
+    await drRpc('drone_descartar',{p_geracao_id:ger.id});
+    fim(true);
+    await drCarregarFazenda();drCarregarPainel();
+    DR.sel=volta.sel;DR.rem=volta.rem;DR.ajusteId=volta.ajusteId;DR.foraMarcado=true;   // a seleção voltou como estava: não remarca os fora da Base
+    DR.notaCorrecao=drNotaCorrecao(alvo);
+    drDestacarTalhoes(alvo,{enquadrar:true});drPainelLateral();
+  }catch(e){fim(false);drErro(e);}
+}
+// Contorno vermelho nos talhões citados; com enquadrar, o mapa aproxima deles.
+function drDestacarTalhoes(talhoes,{enquadrar}={}){
+  DR.destaque=new Set(talhoes);drAtualizarSelecaoMapa();
+  const lim=enquadrar&&DR.mapa?drLimitesTalhoes(DR.geo,talhoes):null;
+  if(lim)DR.mapa.fitBounds(lim,{padding:60,maxZoom:16});
 }
 async function drObstaculos(ligar){
   DR.mostrarObst=ligar;
