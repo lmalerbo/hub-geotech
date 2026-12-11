@@ -115,6 +115,8 @@ function drSolGer(info,doc){
   return{sol,ger};
 }
 function drAtual(){return drSolGer(DR.info,DR.doc);}
+// Último envio de infestação da solicitação aberta (null sem solicitação: envio de outra solicitação não vale).
+function drEnvioCatacao(){const {sol}=drAtual();return sol?drUltimoEnvio(DR.info.envios,'infestacao',sol.id):null;}
 
 function drValidarSolicitacao(v){
   if(!v.cod)return'Escolha a fazenda.';
@@ -158,10 +160,12 @@ function drAssinaturas(info,geo,doc){
   const tal=(geo.features||[]).filter(f=>f.properties.camada==='talhao');
   const envios=(info.envios||[]).map(({enviado_em,...e})=>e);
   const {sol,ger}=drSolGer(info,doc),card=(DR.painel?.solicitacoes||[]).find(c=>sol&&c.id===sol.id);
+  const envInf=sol?drUltimoEnvio(info.envios,'infestacao',sol.id):null,agora=new Date();   // o que muda com o relógio entra na assinatura pelo resultado
   return{
     cab:JSON.stringify([info.faz,doc,geo.normal,geo.catacao,geo.cobertura_pct,
       tal.map(f=>[f.properties.talhao,f.properties.status,f.properties.area_ha]),drChipObstaculos(info.obst,info.envios,new Date())]),
-    painel:JSON.stringify([doc,geo.normal&&geo.normal.revisao,info.sols,info.ger,envios,info.obst,info.revs,DR.ajusteId,DR.modoRemover]),
+    painel:JSON.stringify([doc,geo.normal&&geo.normal.revisao,info.sols,info.ger,envios,info.obst,info.revs,DR.ajusteId,DR.modoRemover,
+      drEnvioPendente(envInf,agora),drAgenteParado(info.agente,agora),info.origem||null]),
     etapas:JSON.stringify([doc,sol&&sol.id,ger&&[ger.status,ger.publicar_pedido_em,ger.publicacao_erro],drContextoSol(card)]),
     obst:drAssinaturaObst(info.obst),
     mapa:JSON.stringify([doc,geo.features])};
@@ -233,8 +237,8 @@ function drConfirmacaoSubstituir(ger,rev){
   return null;
 }
 function drOrigemPrevia(inf,substituida){
-  const l=[['Arquivos',inf.arquivo_origem],['Enviado em',drQuando(inf.enviado_em)],['Manchas',String(inf.n_feicoes)]];
-  if(substituida)l.push(['Substituiu','a prévia de '+drQuando(substituida.concluido_em)]);
+  const l=[['Arquivos',inf.arquivo_origem||'—'],['Enviado em',drQuando(inf.enviado_em)],['Manchas',String(inf.n_feicoes??'—')]];
+  if(substituida&&substituida.concluido_em)l.push(['Substituiu','a prévia de '+drQuando(substituida.concluido_em)]);
   return l;
 }
 function drDataCurta(iso){return new Date(iso).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit'});}

@@ -82,14 +82,31 @@ function DM_info(){
   const sols=[{id:1,tipo:'normal',status:comGer?'em_elaboracao':'solicitado',observacao:'Completar talhões do bloco norte',
     solicitante_id:'u2',data_desejada:'2026-11-05',criado_em:ago(2*86400)}];
   const envios=[],ger=[];
-  if(e==='catacao-previa'){   // prévia da catação pronta: o mapa pinta a prévia, a vigente fica tracejada
+  if(e==='catacao-previa'||e==='catacao-previa-substituiu'){   // prévia da catação pronta: o mapa pinta a prévia, a vigente fica tracejada
     sols.push({id:2,tipo:'catacao',status:'em_elaboracao',observacao:null,solicitante_id:'u2',data_desejada:null,criado_em:ago(5*3600)});
     ger.push({id:12,solicitacao_id:2,escopo:null,alertas:['Talhão 5: aplicável 0.20 ha de 1.10 ha infestados (abaixo de 30%; o resto caiu nos obstáculos).'],
-      erro:null,previa_pdf:null,publicar_pedido_em:null,publicacao_erro:null,resumo:{aplicacao_ha:20.6},status:'pronta',iniciado_em:ago(1400),pedido_em:ago(1500)});
+      erro:null,previa_pdf:null,publicar_pedido_em:null,publicacao_erro:null,resumo:{aplicacao_ha:20.6},status:'pronta',iniciado_em:ago(1400),pedido_em:ago(1500),
+      infestacao_id:3,substitui_geracao_id:e==='catacao-previa-substituiu'?11:null,concluido_em:ago(1300)});
+  }
+  if(e==='catacao-lendo'){   // arquivos de infestação sendo lidos, com uma prévia anterior ainda aguardando
+    sols.push({id:2,tipo:'catacao',status:'solicitado',observacao:null,solicitante_id:'u2',data_desejada:null,criado_em:ago(5*3600)});
+    envios.push({id:3,tipo:'infestacao',solicitacao_id:2,gerar_ao_terminar:true,status:'fila',erro:null,enviado_em:ago(90),classe_m:null,arquivos:DM_ARQS_INF});
+    if(Q.get('previa')==='1')ger.push({id:12,solicitacao_id:2,escopo:null,alertas:[],erro:null,previa_pdf:null,publicar_pedido_em:null,publicacao_erro:null,resumo:{aplicacao_ha:20.6},status:'pronta',iniciado_em:ago(1400),pedido_em:ago(1500),infestacao_id:3,substitui_geracao_id:null,concluido_em:ago(1300)});
+  }
+  if(e==='catacao-gerando'){
+    sols.push({id:2,tipo:'catacao',status:'solicitado',observacao:null,solicitante_id:'u2',data_desejada:null,criado_em:ago(5*3600)});
+    envios.push({id:3,tipo:'infestacao',solicitacao_id:2,gerar_ao_terminar:true,status:'ok',erro:null,enviado_em:ago(300),classe_m:null,arquivos:DM_ARQS_INF});
+    ger.push({id:13,solicitacao_id:2,escopo:null,alertas:[],erro:null,previa_pdf:null,publicar_pedido_em:null,publicacao_erro:null,resumo:null,status:'fila',iniciado_em:null,pedido_em:ago(40),infestacao_id:3,substitui_geracao_id:null,concluido_em:null});
+  }
+  if(e==='catacao-sem-previa'){   // leitura boa, mas o agente não conseguiu pedir a prévia
+    sols.push({id:2,tipo:'catacao',status:'solicitado',observacao:null,solicitante_id:'u2',data_desejada:null,criado_em:ago(5*3600)});
+    envios.push({id:3,tipo:'infestacao',solicitacao_id:2,gerar_ao_terminar:true,status:'ok',erro:'Arquivos lidos, mas a prévia não foi pedida: Existe publicação em andamento',enviado_em:ago(600),classe_m:null,arquivos:DM_ARQS_INF});
+  }
+  if(e==='catacao-nova'){   // sem solicitação aberta: só a área de soltar
   }
   if(e==='catacao-enviada'){
     sols.push({id:2,tipo:'catacao',status:'solicitado',observacao:null,solicitante_id:'u2',data_desejada:null,criado_em:ago(5*3600)});
-    envios.push({id:2,tipo:'infestacao',status:'ok',erro:null,enviado_em:ago(1800),classe_m:null,arquivos:DM_ARQS_INF});
+    envios.push({id:2,tipo:'infestacao',solicitacao_id:2,gerar_ao_terminar:false,status:'ok',erro:null,enviado_em:ago(1800),classe_m:null,arquivos:DM_ARQS_INF});
   }
   if(ob==='erro'||ob==='proc'||ob==='parado')envios.unshift({id:9,tipo:'obstaculos',status:ob==='erro'?'erro':ob==='parado'?'fila':'processando',
     erro:ob==='erro'?'Classe 15 m: nenhuma feição nos arquivos.':null,enviado_em:ago(ob==='parado'?3*3600:60),classe_m:15,arquivos:['10372/1/restricoes15m.shp']});
@@ -104,7 +121,10 @@ function DM_info(){
   const revs=[{numero:2,documento:'normal',motivo:'Ajuste de talhões do bloco sul',criado_em:'2026-09-30T12:00:00Z'},
     {numero:1,documento:'normal',motivo:'Primeira aplicação',criado_em:'2026-07-10T12:00:00Z'},
     {numero:1,documento:'catacao',motivo:'Levantamento de buva e capim',criado_em:'2026-10-27T12:00:00Z'}];
-  return{faz:{cod_faz:10372,nome:'Faz. Boa Vista'},sols,obst,ger,envios,revs};
+  const agente=Q.get('agente')==='parado'?ago(30*60):ago(60);
+  const origem=/^catacao-previa/.test(e)?{gerId:12,inf:{id:3,arquivo_origem:'manchas_buva.zip',n_feicoes:148,enviado_em:ago(1700)},
+    substituida:e==='catacao-previa-substituiu'?{id:11,concluido_em:ago(86400*2)}:null}:null;
+  return{faz:{cod_faz:10372,nome:'Faz. Boa Vista'},sols,obst,ger,envios,revs,agente,origem};
 }
 
 // ── substituições (a área da fazenda chama estes nomes; aqui não há banco) ──

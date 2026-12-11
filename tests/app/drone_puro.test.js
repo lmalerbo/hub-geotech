@@ -610,3 +610,175 @@ test('origem da prévia: arquivos, envio, manchas e o que ela substituiu', () =>
   assert.strictEqual(com[3][0], 'Substituiu');
   assert.ok(com[3][1].startsWith('a prévia de '));
 });
+
+// ── Catação em um passo: painéis e envio ──
+// DR e DRP são const de topo (não aparecem em ctx): pega o objeto vivo e monta o estado que drAtual() lê.
+const DRV = vm.runInContext('DR', ctx);
+const minReal = m => new Date(Date.now() - m * 6e4).toISOString();
+function montarDR({ doc = 'catacao', sols = [], ger = [], envios = [], agente = '', origem = null, revCatacao = 3 } = {}) {
+  DRV.cod = 10372;
+  DRV.doc = doc;
+  DRV.geo = { features: [], normal: { revisao: 2, area_ha: 100 }, catacao: { revisao: revCatacao, area_ha: 12 }, cobertura_pct: 80 };
+  DRV.info = { faz: { nome: 'Faz. Teste' }, sols, ger, envios, obst: [], revs: [], agente, origem };
+  DRV.painel = { solicitacoes: [] };
+  ctx.podeEditar = () => true;
+  ctx.fmtNum = n => String(n);
+  return DRV;
+}
+const solCat = { id: 2, tipo: 'catacao', status: 'solicitado', criado_em: minReal(60) };
+const envInf = (status, min, extra = {}) => ({ id: 5, tipo: 'infestacao', solicitacao_id: 2, status, enviado_em: minReal(min), arquivos: ['10372/1/a.shp'], ...extra });
+
+test('painel da catação sem solicitação: texto fixo e área de soltar, sem Abrir Catação', () => {
+  montarDR();
+  const p = ctx.drPainel_catacao();
+  assert.ok(p.corpo.includes('Um levantamento novo substitui a Catação inteira.'));
+  assert.ok(p.corpo.includes('dr-solta'));
+  assert.ok(!p.corpo.includes('Abrir Catação'));
+  assert.ok(!p.rodape.includes('Gerar prévia'));    // nada para gerar sem envio
+  assert.strictEqual(typeof ctx.drAbrirCatacao, 'undefined');
+});
+
+test('painel da catação: envio ok com motivo e sem geração mostra o motivo e o botão manual', () => {
+  const motivo = 'Arquivos lidos, mas a prévia não foi pedida: Existe publicação em andamento';
+  montarDR({ sols: [solCat], envios: [envInf('ok', 30, { erro: motivo })] });
+  const p = ctx.drPainel_catacao();
+  assert.ok(p.corpo.includes(motivo));
+  assert.ok(p.rodape.includes('Gerar prévia'));
+  assert.ok(!/disabled/.test(p.rodape));
+  assert.ok(p.corpo.includes('dr-solta'));
+});
+
+test('painel da catação: envio com erro aparece acima da área de soltar', () => {
+  montarDR({ sols: [solCat], envios: [envInf('erro', 30, { erro: 'Arquivo sem .prj' })] });
+  const p = ctx.drPainel_catacao();
+  assert.ok(p.corpo.indexOf('Arquivo sem .prj') > -1);
+  assert.ok(p.corpo.indexOf('Arquivo sem .prj') < p.corpo.indexOf('dr-solta'));
+});
+
+test('painel lendo: três passos e aviso de agente parado', () => {
+  montarDR({ sols: [solCat], envios: [envInf('fila', 5)], agente: minReal(30) });
+  const p = ctx.drPainel_lendo();
+  for (const t of ['Lendo os arquivos', 'Gerando a prévia', 'Pronta para conferir']) assert.ok(p.corpo.includes(t), t);
+  assert.ok(p.corpo.includes('O agente está parado desde'));
+  assert.ok(p.corpo.includes('O pedido fica na fila até ele voltar.'));
+  assert.strictEqual(p.rodape, '');
+  montarDR({ sols: [solCat], envios: [envInf('fila', 5)], agente: minReal(2) });
+  assert.ok(!ctx.drPainel_lendo().corpo.includes('O agente está parado'));
+  montarDR({ sols: [solCat], envios: [envInf('fila', 5)], agente: '' });
+  assert.ok(!ctx.drPainel_lendo().corpo.includes('O agente está parado'));
+});
+
+test('painel lendo com prévia pronta: avisa que ela continua e deixa abri-la', () => {
+  montarDR({ sols: [solCat], envios: [envInf('processando', 5)], ger: [{ id: 9, solicitacao_id: 2, status: 'pronta' }] });
+  const p = ctx.drPainel_lendo();
+  assert.ok(p.corpo.includes('drPrevAbrir()'));
+  assert.ok(p.corpo.includes('Rev4'));
+  montarDR({ sols: [solCat], envios: [envInf('processando', 5)] });
+  assert.ok(!ctx.drPainel_lendo().corpo.includes('drPrevAbrir'));
+});
+
+test('painel gerando da catação usa os três passos da catação', () => {
+  montarDR({ sols: [solCat], envios: [envInf('ok', 30)], ger: [{ id: 9, solicitacao_id: 2, status: 'processando', pedido_em: minReal(2) }], agente: minReal(40) });
+  const p = ctx.drPainel_gerando();
+  assert.ok(p.corpo.includes('Lendo os arquivos'));
+  assert.ok(p.corpo.includes('Pronta para conferir'));
+  assert.ok(p.corpo.includes('O agente está parado desde'));
+  // Normal não muda
+  montarDR({ doc: 'normal', sols: [{ id: 1, tipo: 'normal', status: 'em_elaboracao' }], ger: [{ id: 8, solicitacao_id: 1, status: 'fila', pedido_em: minReal(1) }] });
+  const n = ctx.drPainel_gerando();
+  assert.ok(n.corpo.includes('Pedido recebido'));
+  assert.ok(!n.corpo.includes('Lendo os arquivos'));
+});
+
+test('painel da prévia da catação: origem, substituída, enviar novo levantamento e Publicar travado com leitura pendente', () => {
+  const origem = { inf: { arquivo_origem: 'inf.zip', enviado_em: '2026-12-10T12:00:00Z', n_feicoes: 12 }, substituida: { concluido_em: '2026-12-09T12:00:00Z' } };
+  const ger = { id: 9, solicitacao_id: 2, status: 'pronta', alertas: [], resumo: { aplicacao_ha: 20 } };
+  montarDR({ sols: [solCat], ger: [ger], envios: [envInf('ok', 30)], origem });
+  const p = ctx.drPainel_previa();
+  assert.ok(p.corpo.includes('Manchas'));
+  assert.ok(p.corpo.includes('Substituiu'));
+  assert.ok(p.corpo.includes('inf.zip'));
+  assert.ok(p.corpo.includes('Enviar novo levantamento'));
+  assert.ok(p.corpo.includes("drEnviar('infestacao')"));
+  assert.ok(/drPublicar\(9\)/.test(p.rodape) && !/class="dr-btn"[^>]*disabled/.test(p.rodape));
+  montarDR({ sols: [solCat], ger: [ger], envios: [envInf('fila', 5)], origem });
+  assert.ok(/class="dr-btn"[^>]*disabled/.test(ctx.drPainel_previa().rodape));
+  montarDR({ sols: [solCat], ger: [ger], envios: [], origem: { inf: { ...origem.inf, n_feicoes: undefined }, substituida: null } });
+  const q = ctx.drPainel_previa().corpo;
+  assert.ok(!q.includes('undefined') && !q.includes('Substituiu'));
+  // Normal não ganha origem nem envio de levantamento
+  montarDR({ doc: 'normal', sols: [{ id: 1, tipo: 'normal', status: 'em_elaboracao' }], ger: [{ id: 8, solicitacao_id: 1, status: 'pronta', alertas: [] }], origem });
+  const n = ctx.drPainel_previa().corpo;
+  assert.ok(!n.includes('Manchas') && !n.includes('Enviar novo levantamento'));
+});
+
+test('painel de consulta conhece o estado lendo', () => {
+  montarDR({ sols: [solCat], envios: [envInf('fila', 5)] });
+  assert.ok(ctx.drPainel_consulta().corpo.includes('Lendo os arquivos'));
+});
+
+// Envio em um passo: confirmação, solicitação sob demanda e p_gerar.
+function prepararEnvio({ sols = [solCat], ger = [], confirma = true } = {}) {
+  montarDR({ sols, ger });
+  const chamadas = [], confirmacoes = [], erros = [];
+  const fimOcupado = async () => {};
+  ctx.document = { createElement: () => ({}), getElementById: () => null };
+  ctx.Mo = { ocupado: () => fimOcupado, progresso: () => ({ atualizar() {}, processando() {}, fim() {} }) };
+  ctx.confirmar = async (t, o) => { confirmacoes.push([t, o]); return confirma; };
+  ctx.drSubirComProgresso = async () => {};
+  ctx.drRpc = async (n, a) => { chamadas.push([n, a]); return n === 'drone_solicitar' ? 77 : 5; };
+  ctx.drCarregarFazenda = async () => {};
+  ctx.drCarregarPainel = () => {};
+  ctx.drErro = e => erros.push(String(e.message || e));
+  return { chamadas, confirmacoes, erros };
+}
+const arq = n => ({ name: n, size: 10 });
+
+test('enviar infestação com solicitação aberta registra com p_gerar true', async () => {
+  const r = prepararEnvio();
+  await ctx.drEnviarArquivos('infestacao', [arq('a.zip')], null, null);
+  assert.strictEqual(r.confirmacoes.length, 0);
+  assert.strictEqual(r.chamadas.length, 1);
+  assert.strictEqual(r.chamadas[0][0], 'drone_registrar_envio');
+  assert.strictEqual(r.chamadas[0][1].p_gerar, true);
+  assert.strictEqual(r.chamadas[0][1].p_solicitacao_id, 2);
+});
+
+test('enviar infestação sem solicitação abre a Catação sozinho', async () => {
+  const r = prepararEnvio({ sols: [] });
+  await ctx.drEnviarArquivos('infestacao', [arq('a.zip')], null, null);
+  assert.strictEqual(r.chamadas[0][0], 'drone_solicitar');
+  assert.strictEqual(r.chamadas[0][1].p_tipo, 'catacao');
+  assert.strictEqual(r.chamadas[1][0], 'drone_registrar_envio');
+  assert.strictEqual(r.chamadas[1][1].p_solicitacao_id, 77);
+  assert.strictEqual(r.chamadas[1][1].p_gerar, true);
+});
+
+test('enviar por cima de prévia pronta pede confirmação; negar não envia nada', async () => {
+  const pronta = [{ id: 9, solicitacao_id: 2, status: 'pronta' }];
+  let r = prepararEnvio({ ger: pronta, confirma: false });
+  await ctx.drEnviarArquivos('infestacao', [arq('a.zip')], null, null);
+  assert.strictEqual(r.confirmacoes.length, 1);
+  assert.ok(r.confirmacoes[0][0].startsWith('Existe uma prévia esperando conferência (Rev4).'));
+  assert.strictEqual(r.confirmacoes[0][1].titulo, 'Novo levantamento');
+  assert.strictEqual(r.confirmacoes[0][1].ok, 'Enviar');
+  assert.strictEqual(r.chamadas.length, 0);
+  r = prepararEnvio({ ger: pronta, confirma: true });
+  await ctx.drEnviarArquivos('infestacao', [arq('a.zip')], null, null);
+  assert.strictEqual(r.chamadas.length, 1);
+});
+
+test('enviar infestação com publicação em andamento é recusado', async () => {
+  const r = prepararEnvio({ ger: [{ id: 9, solicitacao_id: 2, status: 'pronta', publicar_pedido_em: 'x' }] });
+  await ctx.drEnviarArquivos('infestacao', [arq('a.zip')], null, null);
+  assert.strictEqual(r.chamadas.length, 0);
+  assert.strictEqual(r.confirmacoes.length, 0);
+  assert.strictEqual(r.erros.length, 1);
+});
+
+test('enviar obstáculo ou ajuste não leva p_gerar', async () => {
+  const r = prepararEnvio();
+  await ctx.drEnviarArquivos('ajuste', [arq('a.zip')], null, null);
+  assert.strictEqual(r.chamadas[0][0], 'drone_registrar_envio');
+  assert.ok(!('p_gerar' in r.chamadas[0][1]));
+});

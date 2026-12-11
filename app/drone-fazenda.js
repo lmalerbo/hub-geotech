@@ -20,24 +20,43 @@ async function drAbrirFazenda(cod,doc){
 async function drCarregarFazenda(){
   const cod=DR.cod,ciclo=DR.ciclo=(DR.ciclo||0)+1,chave=()=>DR.cod+':'+DR.ciclo,minha=cod+':'+ciclo;
   try{
-    const [geo,faz,sols,obst]=await Promise.all([
+    const [geo,faz,sols,obst,par]=await Promise.all([
       drRpc('drone_mapa_fazenda',{p_cod_faz:cod}),
       sb.from('fazendas').select('cod_faz,nome').eq('cod_faz',cod).single().then(drSemErro),
       sb.from('drone_solicitacoes').select('id,tipo,status,observacao,solicitante_id,data_desejada,criado_em').eq('cod_faz',cod).neq('origem','legado').not('status','in','(ok,cancelado)').then(drSemErro),
-      sb.from('drone_obstaculo_versoes').select('classe_m,versao,enviado_em,n_feicoes').eq('cod_faz',cod).eq('vigente',true).then(drSemErro)]);
+      sb.from('drone_obstaculo_versoes').select('classe_m,versao,enviado_em,n_feicoes').eq('cod_faz',cod).eq('vigente',true).then(drSemErro),
+      // sinal de vida do agente: só avisa, então uma falha aqui não derruba a tela
+      sb.from('drone_parametros').select('valor').eq('chave','agente_ultimo_ciclo').then(r=>r.error?{data:[]}:r,()=>({data:[]}))]);
     if(!drRespostaValida(minha,chave()))return;
-    const sIds=(sols.data||[]).map(s=>s.id);
-    const ger=sIds.length?await sb.from('drone_geracoes').select('id,solicitacao_id,status,alertas,erro,previa_pdf,publicar_pedido_em,publicacao_erro,resumo,escopo,pedido_em,iniciado_em')
+    const sIds=(sols.data||[]).map(s=>s.id),solCat=(sols.data||[]).find(s=>s.tipo==='catacao')||null;
+    const ger=sIds.length?await sb.from('drone_geracoes').select('id,solicitacao_id,status,alertas,erro,previa_pdf,publicar_pedido_em,publicacao_erro,resumo,escopo,pedido_em,iniciado_em,concluido_em,infestacao_id,substitui_geracao_id')
       .in('solicitacao_id',sIds).neq('status','descartada').neq('status','publicada').order('id',{ascending:false}).then(drSemErro):{data:[]};
     if(!drRespostaValida(minha,chave()))return;
-    const env=await sb.from('drone_envios').select('id,tipo,status,erro,enviado_em,arquivos,classe_m').eq('cod_faz',cod).order('id',{ascending:false}).limit(5).then(drSemErro);
+    // Os 5 últimos envios da fazenda podem ser todos de obstáculos: o último de infestação da Catação aberta vem à parte.
+    const [env,envInf]=await Promise.all([
+      sb.from('drone_envios').select('id,tipo,status,erro,enviado_em,arquivos,classe_m,solicitacao_id,gerar_ao_terminar').eq('cod_faz',cod).order('id',{ascending:false}).limit(5).then(drSemErro),
+      solCat?sb.from('drone_envios').select('id,tipo,status,erro,enviado_em,arquivos,classe_m,solicitacao_id,gerar_ao_terminar').eq('tipo','infestacao').eq('solicitacao_id',solCat.id).order('id',{ascending:false}).limit(1).then(drSemErro):{data:[]}]);
     if(!drRespostaValida(minha,chave()))return;
+    const envios=[...(env.data||[])];
+    (envInf.data||[]).forEach(e=>{if(!envios.some(x=>x.id===e.id))envios.push(e);});
+    envios.sort((a,b)=>b.id-a.id);
+    // De onde veio a prévia de catação pronta: a infestação dela e, se houver, a prévia que ela substituiu.
+    const gc=solCat?(ger.data||[]).find(g=>g.solicitacao_id===solCat.id&&g.status==='pronta'):null;
+    let origem=null;
+    if(gc&&gc.infestacao_id){
+      const [inf,sub]=await Promise.all([
+        sb.from('drone_infestacoes').select('id,arquivo_origem,n_feicoes,enviado_em').eq('id',gc.infestacao_id).then(drSemErro),
+        gc.substitui_geracao_id?sb.from('drone_geracoes').select('id,concluido_em').eq('id',gc.substitui_geracao_id).then(drSemErro):{data:[]}]);
+      if(!drRespostaValida(minha,chave()))return;
+      if(inf.data&&inf.data[0])origem={gerId:gc.id,inf:{...inf.data[0],n_feicoes:inf.data[0].n_feicoes??'—'},substituida:(sub.data&&sub.data[0])||null};
+    }
     const proj=await sb.from('projetos').select('id').eq('modulo_id','drone').eq('tipo','individual').eq('cod_faz',cod).then(drSemErro);
     if(!drRespostaValida(minha,chave()))return;
     const revs=proj.data&&proj.data.length?await sb.from('projeto_revisoes').select('numero,documento,motivo,criado_em')
       .eq('projeto_id',proj.data[0].id).order('numero',{ascending:false}).then(drSemErro):{data:[]};
     if(!drRespostaValida(minha,chave()))return;
-    DR.geo=geo;DR.info={faz:faz.data,sols:sols.data||[],obst:obst.data||[],ger:ger.data||[],envios:env.data||[],revs:revs.data||[]};
+    DR.geo=geo;DR.info={faz:faz.data,sols:sols.data||[],obst:obst.data||[],ger:ger.data||[],envios,revs:revs.data||[],
+      agente:(par.data&&par.data[0]&&par.data[0].valor)||'',origem};
     const ass=drAssinaturaObst(DR.info.obst);
     if(ass!==DR.obstAss){DR.obstAss=ass;DR.obstGeo=null;}
   }catch(e){
@@ -63,7 +82,7 @@ function drRedesenhar(){
 function drTrocarDoc(doc){if(doc===DR.doc)return;DR.doc=doc;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;drMarcarFora();drRedesenhar();}
 function drMarcarFora(){
   const {sol,ger}=drAtual();
-  DR.foraMarcado=drMarcarForaDaBase(DR.geo,drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone')}),DR.rem,DR.foraMarcado);
+  DR.foraMarcado=drMarcarForaDaBase(DR.geo,drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()}),DR.rem,DR.foraMarcado);
 }
 function drDesenhar(partes){
   const tem=p=>partes.includes(p);
@@ -114,7 +133,7 @@ function drMapaAtualizar(){
 }
 // Fontes 'apl'/'vig' conforme o estado (drCamadasAplicacao); modo muda quando a prévia entra ou sai.
 function drCamadasMapa(){
-  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:true}),gerId=ger?ger.id:null;
+  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:true,env:drEnvioCatacao()}),gerId=ger?ger.id:null;
   const c=drCamadasAplicacao(DR.geo,DR.doc,est,DR.previa,gerId);
   return{...c,modo:c.vig.features.length||est==='previa'&&DR.previa&&DR.previa.gerId===gerId?'previa-'+gerId:'vigente'};
 }
@@ -304,7 +323,7 @@ function drTempoParar(){clearInterval(DR.tempo);DR.tempo=null;}
 // ── cabeçalho, etapas, menu ⋯ e gaveta de revisões (S4.3) ──
 const DR_ETAPAS=['Montar revisão','Gerar prévia','Conferir','Publicado'];
 function drEtapasEstado(){
-  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone')});
+  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()});
   return{sol,est,ativa:drEtapaAtiva(sol,ger),mostra:DR.doc==='normal'||['gerando','previa','publicando'].includes(est)};
 }
 function drEtapasHtml(){
@@ -414,7 +433,7 @@ function drLegendaHtml(est){
 }
 // Barra de ferramentas, dica, Camadas e legenda dependem do estado do painel (drEstadoPainel).
 function drMapaUi(){
-  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone')});
+  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()});
   const ferr=document.getElementById('dr-ferr');
   if(ferr){
     const bts=[...ferr.querySelectorAll('button')],foco=bts.indexOf(document.activeElement);
@@ -434,7 +453,7 @@ function drMapaUi(){
       +(DR.camadasAb?`<div class="dr-cam-caixa" id="dr-cam-caixa"><label><input type="checkbox" ${DR.mostrarObst?'checked':''} onchange="drObstaculos(this.checked);drMapaUi()"> Obstáculos</label></div>`:'');
     if(foco)cam.querySelector('#dr-cam-caixa input[type=checkbox]')?.focus();   // o redesenho troca o checkbox: devolve o foco
   }
-  const leg=document.getElementById('dr-leg');if(leg)leg.innerHTML=drLegendaHtml(drEstadoPainel({doc:DR.doc,sol,ger,edita:true})); // esc-ok
+  const leg=document.getElementById('dr-leg');if(leg)leg.innerHTML=drLegendaHtml(drEstadoPainel({doc:DR.doc,sol,ger,edita:true,env:drEnvioCatacao()})); // esc-ok
 }
 function drCamadasAlternar(){
   DR.camadasAb=!DR.camadasAb;drMapaUi();
@@ -482,43 +501,66 @@ function drPainel_montando(){
     rodape:`<button class="dr-btn" ${n?'':'disabled'} onclick="drGerarNormal()"><span aria-hidden="true" class="ico">play_arrow</span> Gerar prévia</button>`};
 }
 
+// Área de soltar da infestação: a mesma no painel da Catação e na prévia (rótulo e dica mudam).
+function drSoltaInfestacao(rotulo,dica){
+  return`<button type="button" class="dr-solta" data-foco="solta-inf" onclick="drEnviar('infestacao')" ondragover="event.preventDefault()" ondrop="drSoltar(event,'infestacao')">
+      <span aria-hidden="true" class="ico">upload_file</span><span>${esc(rotulo)}</span><small>${esc(dica)}</small></button>`;
+}
+// Aviso quando o agente está calado há mais de 10 min (o pedido espera na fila).
+function drAvisoAgente(){
+  const h=drAgenteParado(DR.info.agente);
+  return h?`<div class="dr-nota aviso"><span aria-hidden="true" class="ico">warning</span><span>O agente está parado desde ${esc(h)}. O pedido fica na fila até ele voltar.</span></div>`:'';
+}
+// Passos do andamento da Catação (lendo, gerando, pronta). Do 3º em diante tudo conta como feito.
+function drPassosAndamentoHtml(p){
+  return p.titulos.map((t,k)=>{
+    const c=p.atual>=3||k+1<p.atual?'feito':k+1===p.atual?'agora':'',
+      ic=c==='agora'?'<span aria-hidden="true" class="ico dr-gira">progress_activity</span>'
+        :`<span aria-hidden="true" class="ico">${c==='feito'?'check_circle':'radio_button_unchecked'}</span>`;
+    return`<li class="${c}">${ic}${esc(t)}</li>`;}).join('');
+}
+
 function drPainel_catacao(){
-  const {sol}=drAtual(),env=drUltimoEnvio(DR.info.envios,'infestacao'),card=drCartao(sol);
-  const enviado=!!env&&env.status==='ok',processa=!!env&&['fila','processando'].includes(env.status);
-  const atual=!sol?1:enviado?3:2,cam=drCamadasEnvio(env);
-  const passo1=drPasso(1,atual,'Solicitação aberta',sol
-    ?`<small>${esc(card?.solicitante?card.solicitante+' · ':'')}${drQuando(sol.criado_em)}</small>`
-    :'<button type="button" class="dr-btn2 dr-passo-bt" onclick="drAbrirCatacao()"><span aria-hidden="true" class="ico">add</span> Abrir Catação desta fazenda</button>');
-  const solta=`<button type="button" class="dr-solta" data-foco="solta-inf" onclick="drEnviar('infestacao')" ondragover="event.preventDefault()" ondrop="drSoltar(event,'infestacao')">
-      <span aria-hidden="true" class="ico">upload_file</span><span>Arraste as camadas de infestação</span><small>.shp + .shx + .dbf + .prj, ou .zip (várias camadas)</small></button>`;
-  let c2;
-  if(enviado)c2=`<small>${drPlural(cam.length,'camada','camadas')} · ${drQuando(env.enviado_em)}</small>
-      <div class="dr-camadas-l">${cam.map(c=>`<div><span aria-hidden="true" class="ico">description</span>${esc(c)}</div>`).join('')}</div>
-      <button type="button" class="dr-linkbtn" onclick="drEnviar('infestacao')">Trocar arquivos</button>`;
-  else if(processa)c2='<small>processando…</small>';
-  else if(!sol)c2='<small>Abra a Catação primeiro.</small>';
-  else c2=(env&&env.status==='erro'?`<div class="dr-err">${esc(env.erro)}</div>`:'')+solta;
-  const passo2=drPasso(2,atual,enviado?'Infestação enviada':'Enviar infestação',c2);
-  const passo3=drPasso(3,atual,'Gerar prévia','<small>Agrupa as manchas, recorta pelos talhões e tira os obstáculos.</small>');
+  const {sol}=drAtual(),env=drEnvioCatacao(),card=drCartao(sol),enviado=!!env&&env.status==='ok';
+  const cam=drCamadasEnvio(env);
+  const quem=sol?`<p class="dr-msg-l">Solicitação aberta${card?.solicitante?' por '+esc(card.solicitante):''} · ${esc(drQuando(sol.criado_em))}</p>`:'';
+  const erroEnv=env&&env.status==='erro'?`<div class="dr-err">${esc(env.erro)}</div>`:'';
+  // Leitura boa mas a prévia não saiu (motivo gravado pelo agente) ou ainda não foi pedida: mostra o que houve e deixa pedir à mão.
+  const lido=enviado?`${drLinhaResumo('Arquivos lidos',`${drPlural(cam.length,'camada','camadas')} · ${drQuando(env.enviado_em)}`)}`
+    +(env.erro?`<div class="dr-nota aviso"><span aria-hidden="true" class="ico">warning</span><span>${esc(env.erro)}</span></div>`:''):'';
+  const pode=drPodeGerarManual(sol,env);
   return{sobre:'Nova Catação',titulo:`Catação · Rev${drRevProx('catacao')}`,
-    corpo:`<p class="dr-msg-l">Um levantamento novo substitui a Catação inteira.</p><ol class="dr-passos">${passo1}${passo2}${passo3}</ol>`,
-    rodape:`<button class="dr-btn" ${drPodeGerarCatacao(sol)?'':'disabled'} onclick="drGerarCatacao()"><span aria-hidden="true" class="ico">play_arrow</span> Gerar prévia</button>`};
+    corpo:`<p class="dr-msg-l">Um levantamento novo substitui a Catação inteira.</p>${quem}${erroEnv}
+      ${drSoltaInfestacao('Arraste as camadas de infestação','.shp + .shx + .dbf + .prj, ou .zip (várias camadas)')}${lido}
+      <div class="dr-nota"><span aria-hidden="true" class="ico">info</span><span>Ao soltar os arquivos, o agente lê, agrupa as manchas, recorta pelos talhões, tira os obstáculos e gera a prévia sozinho.</span></div>`,
+    rodape:enviado?`<button class="dr-btn" ${pode?'':'disabled'} onclick="drGerarCatacao()"><span aria-hidden="true" class="ico">play_arrow</span> Gerar prévia</button>`:''};
+}
+
+// Arquivos de infestação sendo lidos. A prévia anterior, se existir, continua valendo até a leitura terminar.
+function drPainel_lendo(){
+  const {ger}=drAtual(),env=drEnvioCatacao(),p=drPassosCatacao({env,ger});
+  if(ger&&ger.status==='pronta')DRP.ger=ger;                 // drPrevAbrir abre a prévia atual
+  const anterior=ger&&ger.status==='pronta'
+    ?`<div class="dr-nota"><span aria-hidden="true" class="ico">history</span><span>A prévia atual (Rev${drRevProx('catacao')}) continua valendo até a leitura terminar. <button type="button" class="dr-linkbtn" onclick="drPrevAbrir()">Abrir a prévia atual</button></span></div>`:'';
+  return{sobre:`Catação · Rev${drRevProx('catacao')}`,titulo:'Lendo os arquivos',
+    corpo:`<div class="drp-gerando"><div class="drp-gerando-top"><b>O agente está lendo os arquivos</b>
+        <span>enviado às ${esc(drHora(env&&env.enviado_em))}</span></div>
+        <ol class="drp-gerando-passos">${drPassosAndamentoHtml(p)}</ol></div>
+      ${drAvisoAgente()}${anterior}
+      <div class="dr-nota"><span aria-hidden="true" class="ico">notifications</span><span>Pode sair desta tela. Quando a prévia ficar pronta, ela aparece em <b>A analisar</b> e no sininho.</span></div>`,
+    rodape:''};
 }
 
 function drPainel_gerando(){
   const {ger}=drAtual(),cat=DR.doc==='catacao',fila=ger.status==='fila';
   DRP.gerando.add(ger.id);                                   // drMostrarPdf abre a prévia sozinha quando ela ficar pronta
   const inc=(ger.escopo?.incluir||[]).map(i=>i.talhao).sort((a,b)=>a-b),rem=[...(ger.escopo?.remover||[])].sort((a,b)=>a-b);
-  const cls=fila?['agora','','']:['feito','agora',''];
-  const titulos=['Pedido recebido','Processando','Prévia pronta para conferir'];
-  const passos=titulos.map((t,k)=>{
-    const c=cls[k],ic=c==='agora'?'<span aria-hidden="true" class="ico dr-gira">progress_activity</span>'
-      :`<span aria-hidden="true" class="ico">${c==='feito'?'check_circle':'radio_button_unchecked'}</span>`;
-    return`<li class="${c}">${ic}${t}</li>`;}).join('');
+  const p=cat?drPassosCatacao({env:drEnvioCatacao(),ger}):{atual:fila?1:2,titulos:['Pedido recebido','Processando','Prévia pronta para conferir']};
   return{sobre:`${drNomeDoc(DR.doc)} · Rev${drRevProx(DR.doc)}`,titulo:'Gerando a prévia',
     corpo:`<div class="drp-gerando"><div class="drp-gerando-top"><b>${fila?'Esperando o agente pegar o pedido':'O agente está processando'}</b>
         <span id="dr-decorrido">${esc(drDecorrido(ger.pedido_em,Date.now()))}</span></div>
-        <ol class="drp-gerando-passos">${passos}</ol></div>
+        <ol class="drp-gerando-passos">${drPassosAndamentoHtml(p)}</ol></div>
+      ${cat?drAvisoAgente():''}
       ${drLinhaResumo('Incluir ou refazer',cat?'Catação inteira':(inc.join(', ')||'nenhum'))}
       ${drLinhaResumo('Remover',rem.join(', ')||'nenhum')}
       ${drLinhaResumo('Pedido em',drHora(ger.pedido_em))}
@@ -530,6 +572,8 @@ function drPainel_previa(){
   const {ger}=drAtual(),doc=DR.doc,x=DR.geo[doc],
     ind=drIndicadoresPrevia(ger.resumo,{area_ha:x?.area_ha,cobertura_pct:DR.geo.cobertura_pct},doc),
     dA=ind.deltaArea,al=ger.alertas||[];
+  const cat=doc==='catacao',orig=DR.info.origem,pend=cat&&drEnvioPendente(drEnvioCatacao());
+  const origem=cat&&orig&&(orig.gerId==null||orig.gerId===ger.id)?drOrigemPrevia(orig.inf,orig.substituida).map(([a,b])=>drLinhaResumo(a,b)).join(''):'';
   const areaDelta=dA==null?(x?'':'<em>primeira revisão</em>')
     :`<em class="${dA>=0?'up':'dn'}">${dA>=0?'+ ':'− '}${fmtNum(Math.abs(dA))} ha</em>`;
   const indic=`<div class="drp-indic"><div><small>Área de aplicação</small><b>${ind.area==null?'—':fmtNum(ind.area)+' ha'}</b>${areaDelta}</div>`
@@ -539,11 +583,12 @@ function drPainel_previa(){
     :'<p class="dr-msg-l">Sem alertas.</p>';
   return{sobre:`Prévia · ${drNomeDoc(doc)} Rev${drRevProx(doc)}`,titulo:'Confira antes de publicar',
     corpo:`<button type="button" class="drp-capa" id="dr-pdf" onclick="drPrevAbrir()" title="Abrir a prévia" aria-label="Abrir a prévia"></button>`
-      +indic+(doc==='normal'&&ger.escopo?drLinhaResumo('Sai do projeto',(ger.escopo.remover||[]).join(', ')||'nenhum'):'')+alertas
+      +indic+(doc==='normal'&&ger.escopo?drLinhaResumo('Sai do projeto',(ger.escopo.remover||[]).join(', ')||'nenhum'):'')+origem+alertas
       +(ger.publicacao_erro?`<div class="dr-err">Falha ao publicar: ${esc(ger.publicacao_erro)}</div>`:'')
-      +`<label class="dr-campo">Motivo da revisão<input class="dr-mot-painel" data-foco="motivo" value="${esc(DRP.motivo[ger.id]||'')}" oninput="DRP.motivo[${Number(ger.id)}]=this.value"></label>`,
+      +`<label class="dr-campo">Motivo da revisão<input class="dr-mot-painel" data-foco="motivo" value="${esc(DRP.motivo[ger.id]||'')}" oninput="DRP.motivo[${Number(ger.id)}]=this.value"></label>`
+      +(cat?drSoltaInfestacao('Enviar novo levantamento','.shp + .shx + .dbf + .prj, ou .zip. Substitui a Catação inteira.'):''),
     rodape:`<div class="dr-rodape-l"><button class="dr-btn2 perigo" onclick="drDescartar(${Number(ger.id)})"><span aria-hidden="true" class="ico">undo</span> Descartar</button>
-      <button class="dr-btn" onclick="drPublicar(${Number(ger.id)})"><span aria-hidden="true" class="ico">publish</span> Publicar no portal</button></div>`};
+      <button class="dr-btn" ${pend?'disabled':''} onclick="drPublicar(${Number(ger.id)})"><span aria-hidden="true" class="ico">publish</span> Publicar no portal</button></div>`};
 }
 
 function drPainel_publicando(){
@@ -559,8 +604,8 @@ function drPainel_erro(){
 }
 
 function drPainel_consulta(){
-  const {sol,ger}=drAtual(),doc=DR.doc,x=DR.geo[doc],est=drEstadoPainel({doc,sol,ger,edita:true}),ctx=drContextoSol(drCartao(sol));
-  const sit={montando:'Sem pedido em andamento',catacao:sol?'Solicitação aberta':'Sem pedido em andamento',gerando:'Gerando prévia…',
+  const {sol,ger}=drAtual(),doc=DR.doc,x=DR.geo[doc],est=drEstadoPainel({doc,sol,ger,edita:true,env:drEnvioCatacao()}),ctx=drContextoSol(drCartao(sol));
+  const sit={montando:'Sem pedido em andamento',lendo:'Lendo os arquivos…',catacao:sol?'Solicitação aberta':'Sem pedido em andamento',gerando:'Gerando prévia…',
     previa:'Prévia pronta, aguardando conferência',publicando:'Publicando…',erro:'A última geração deu erro'}[est];
   return{sobre:'Consulta',titulo:x?`${drNomeDoc(doc)} · Rev${x.revisao} vigente`:`${drNomeDoc(doc)} · sem projeto`,
     corpo:`<p class="dr-sit-l">${esc(sit)}</p>${ctx?`<p class="dr-msg-l">${esc(ctx)}</p>`:''}
@@ -570,11 +615,11 @@ function drPainel_consulta(){
 
 function drPainelLateral(){
   const side=document.getElementById('dr-side-corpo'),aside=document.getElementById('dr-side');if(!side)return;
-  const {sol,ger}=drAtual(),doc=DR.doc,est=drEstadoPainel({doc,sol,ger,edita:podeEditar('drone')});
+  const {sol,ger}=drAtual(),doc=DR.doc,est=drEstadoPainel({doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()});
   // Foco (Passo 10): o redesenho põe de volta o elemento marcado com data-foco, com o cursor no mesmo lugar.
   const foco=document.activeElement,dentro=!!aside&&!!foco&&aside.contains(foco),marca=dentro?foco.dataset.foco:null,pos=dentro?foco.selectionStart:null;
   drMapaUi();
-  const p=({montando:drPainel_montando,catacao:drPainel_catacao,gerando:drPainel_gerando,previa:drPainel_previa,
+  const p=({montando:drPainel_montando,catacao:drPainel_catacao,lendo:drPainel_lendo,gerando:drPainel_gerando,previa:drPainel_previa,
     publicando:drPainel_publicando,erro:drPainel_erro,consulta:drPainel_consulta})[est]();
   document.getElementById('dr-side-cab').innerHTML=`<div class="dr-side-sobre">${esc(p.sobre)}</div><h2>${esc(p.titulo)}</h2>`; // esc-ok
   const rolagem=side.scrollTop;
@@ -605,8 +650,17 @@ function drEnviar(tipo){
 async function drEnviarArquivos(tipo,arqs,classe,btn){
   drLimparErro();
   // Fazenda e solicitação do início: se o usuário trocar de fazenda durante o envio, a resposta não mexe na tela nova.
-  const cod=DR.cod,sol=drAtual().sol;
-  if(tipo==='infestacao'&&!sol){drErro('Abra a Catação antes de enviar a infestação.');return;}
+  const cod=DR.cod;
+  let solId=null;
+  if(tipo==='infestacao'){
+    // Levantamento novo: a prévia existente só sai de cena quando os arquivos novos forem lidos (e sem erro), então avisa antes.
+    const {ger}=drAtual();
+    if(drPublicando(ger)){drErro('Há uma publicação em andamento. Espere terminar para enviar um levantamento novo.');return;}
+    const aviso=drConfirmacaoSubstituir(ger,drRevProx('catacao'));
+    if(aviso&&!await confirmar(aviso,{titulo:'Novo levantamento',ok:'Enviar'}))return;
+    if(DR.cod!==cod)return;                                  // trocou de fazenda enquanto a confirmação estava aberta
+    solId=drAtual().sol?.id||null;                           // sem solicitação: é aberta logo antes do registro, depois dos arquivos subirem
+  }
   const fim=Mo.ocupado(btn);
   // barra de progresso logo abaixo do botão (ou no topo do painel)
   const lugar=document.createElement('div');
@@ -621,12 +675,15 @@ async function drEnviarArquivos(tipo,arqs,classe,btn){
       feitos+=f.size;caminhos.push(c);
     }
     prog.processando('Registrando o envio…');
-    const id=await drRpc('drone_registrar_envio',{p_cod_faz:cod,p_tipo:tipo,p_classe_m:classe,
-      p_solicitacao_id:tipo==='infestacao'?sol.id:null,p_arquivos:caminhos});
+    if(tipo==='infestacao'&&!solId)solId=await drRpc('drone_solicitar',{p_cod_faz:cod,p_tipo:'catacao',p_data_desejada:null,p_observacao:null});
+    const args={p_cod_faz:cod,p_tipo:tipo,p_classe_m:classe,p_solicitacao_id:tipo==='infestacao'?solId:null,p_arquivos:caminhos};
+    if(tipo==='infestacao')args.p_gerar=true;                // o agente pede a prévia sozinho ao terminar de ler
+    const id=await drRpc('drone_registrar_envio',args);
     prog.fim(true);await fim(true);
     if(DR.cod!==cod)return;   // o envio ficou na fazenda de origem; não mexe na tela da outra
     if(tipo==='ajuste')DR.ajusteId=id;
     await drCarregarFazenda();
+    if(tipo==='infestacao')drCarregarPainel();
   }catch(e){prog.fim(false);fim(false);drErro(e);}
 }
 
@@ -661,13 +718,6 @@ async function drGerarNormal(){
     fim(true);
     await drCarregarFazenda();drCarregarPainel();
   }catch(e){fim(false);drErro(e);}
-}
-
-async function drAbrirCatacao(){
-  drLimparErro();
-  const fim=Mo.ocupado(drBotao());
-  try{await drRpc('drone_solicitar',{p_cod_faz:DR.cod,p_tipo:'catacao',p_data_desejada:null,p_observacao:null});
-    fim(true);await drCarregarFazenda();drCarregarPainel();}catch(e){fim(false);drErro(e);}
 }
 
 async function drGerarCatacao(){
