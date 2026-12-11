@@ -245,3 +245,135 @@ def test_encadear_so_para_service_role(banco_drone):
     assert con.execute("select has_function_privilege('authenticated', 'hub.drone_encadear_geracao(bigint)', 'execute'), "
                        "has_function_privilege('service_role', 'hub.drone_encadear_geracao(bigint)', 'execute')"
                        ).fetchone() == (False, True)
+
+
+# ── travas: gerar e publicar com a infestação sendo lida ──────────────────────
+
+@pytest.fixture
+def banco_drone_descartavel():
+    """Um banco novo por teste, para os que desfazem a migration."""
+    if not shutil.which('initdb'):
+        pytest.skip('Postgres local (initdb) não encontrado no PATH')
+    with banco(RAIZ) as con:
+        for m in migracoes(RAIZ):
+            aplicar(con, m)
+        yield con
+
+
+def envio_pendente(con, cod, sol, uid, status='fila', ha='5 minutes'):
+    """Envio de infestação ainda não lido (arquivos na fila do agente), enviado há `ha`."""
+    return con.execute("insert into hub.drone_envios (cod_faz, tipo, solicitacao_id, arquivos, status, enviado_por, "
+                       "enviado_em) values (%s, 'infestacao', %s, %s, %s, %s, now() - %s::interval) returning id",
+                       (cod, sol, [f'{cod}/pend.shp'], status, uid, ha)).fetchone()[0]
+
+
+def infestacao_gravada(con, cod, sol, uid):
+    """Infestação já lida (sem envio pendente), para o botão manual poder gerar."""
+    return con.execute("insert into hub.drone_infestacoes (cod_faz, solicitacao_id, arquivo_origem, n_feicoes, "
+                       "enviado_por) values (%s, %s, 'inf.shp', 3, %s) returning id", (cod, sol, uid)).fetchone()[0]
+
+
+def pedir(con, uid, sol):
+    return como_editor(con, uid, 'select hub.drone_pedir_geracao(%s)', (sol,))
+
+
+def publicar(con, uid, gid):
+    return como_editor(con, uid, "select hub.drone_publicar_pedido(%s, 'motivo')", (gid,))
+
+
+@pytest.mark.parametrize('status', ['fila', 'processando'])
+def test_pedir_geracao_recusa_com_envio_pendente(banco_drone, status):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    infestacao_gravada(con, cod, sol, uid)
+    envio_pendente(con, cod, sol, uid, status=status)
+    r = pedir(con, uid, sol)
+    assert r[0] == 'ERRO' and 'lidos' in r[1], r
+    assert r[1] == 'Os arquivos de infestação ainda estão sendo lidos. Espere a leitura terminar.'
+    assert abertas(con, sol) == 0
+
+
+def test_pedir_geracao_ignora_envio_travado_ha_mais_de_2h(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    infestacao_gravada(con, cod, sol, uid)
+    envio_pendente(con, cod, sol, uid, ha='3 hours')
+    r = pedir(con, uid, sol)
+    assert r[0] != 'ERRO', r
+    assert abertas(con, sol) == 1
+
+
+def test_pedir_geracao_ignora_envio_ja_lido_ou_com_erro(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    infestacao_gravada(con, cod, sol, uid)
+    envio_pendente(con, cod, sol, uid, status='ok')
+    envio_pendente(con, cod, sol, uid, status='erro')
+    r = pedir(con, uid, sol)
+    assert r[0] != 'ERRO', r
+
+
+def test_pedir_geracao_ignora_envio_de_outra_solicitacao(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    infestacao_gravada(con, cod, sol, uid)
+    outra = con.execute("insert into hub.drone_solicitacoes (cod_faz, tipo, origem, solicitante_id) "
+                        "values (%s, 'catacao', 'formulario', %s) returning id", (cod, uid)).fetchone()[0]
+    envio_pendente(con, cod, outra, uid)
+    r = pedir(con, uid, sol)
+    assert r[0] != 'ERRO', r
+
+
+def test_publicar_recusa_com_envio_pendente(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    g = geracao(con, sol, 'pronta')
+    envio_pendente(con, cod, sol, uid)
+    r = publicar(con, uid, g)
+    assert r[0] == 'ERRO' and 'lidos' in r[1], r
+    assert con.execute('select publicar_pedido_em from hub.drone_geracoes where id = %s', (g,)).fetchone() == (None,)
+
+
+def test_publicar_ignora_envio_travado(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    g = geracao(con, sol, 'pronta')
+    envio_pendente(con, cod, sol, uid, status='processando', ha='3 hours')
+    r = publicar(con, uid, g)
+    assert r[0] != 'ERRO', r
+    assert con.execute('select publicar_pedido_em is not null from hub.drone_geracoes where id = %s',
+                       (g,)).fetchone() == (True,)
+
+
+def test_encadear_nao_descarta_publicacao_recem_pedida(banco_drone):
+    """O descarte em si exclui geração com publicação em andamento (guarda no where), mesmo que o pedido
+    chegue entre a checagem `exists` e o `update` (corrida que um teste sequencial não reproduz)."""
+    corpo = banco_drone.execute("select pg_get_functiondef('hub.drone_encadear_geracao(bigint)'::regprocedure)").fetchone()[0]
+    assert 'not (g.publicar_pedido_em is not null and g.publicacao_erro is null)' in corpo
+
+
+# ── a volta ───────────────────────────────────────────────────────────────────
+
+def test_volta_desfaz_tudo(banco_drone_descartavel):
+    con = banco_drone_descartavel
+    volta = RAIZ / 'supabase/migrations/volta/20261210110000_drone_catacao_um_passo_volta.sql'
+    aplicar(con, volta)
+    assert con.execute("select count(*) from information_schema.columns where table_schema = 'hub' and "
+                       "((table_name = 'drone_envios' and column_name = 'gerar_ao_terminar') or "
+                       "(table_name = 'drone_geracoes' and column_name = 'substitui_geracao_id'))").fetchone() == (0,)
+    assert con.execute("select count(*) from pg_proc where pronamespace = 'hub'::regnamespace "
+                       "and proname = 'drone_encadear_geracao'").fetchone() == (0,)
+    assert con.execute("select array_agg(pronargs) from pg_proc where pronamespace = 'hub'::regnamespace "
+                       "and proname = 'drone_registrar_envio'").fetchone() == ([5],)
+    assert con.execute("select has_function_privilege('authenticated', "
+                       "'hub.drone_registrar_envio(int, text, int, bigint, text[])', 'execute'), "
+                       "has_function_privilege('anon', "
+                       "'hub.drone_registrar_envio(int, text, int, bigint, text[])', 'execute')").fetchone() == (True, False)
+    cod, uid, sol = cenario(con)
+    r = como_editor(con, uid, "select hub.drone_registrar_envio(%s, 'infestacao', null, %s, %s)",
+                    (cod, sol, [f'{cod}/a.shp']))
+    assert r[0] != 'ERRO', r
+    # as travas somem: com envio pendente, gerar e publicar voltam ao comportamento antigo
+    infestacao_gravada(con, cod, sol, uid)
+    envio_pendente(con, cod, sol, uid)
+    assert pedir(con, uid, sol)[0] != 'ERRO'

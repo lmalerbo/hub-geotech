@@ -86,10 +86,13 @@ begin
   select max(g.id) filter (where g.status = 'pronta') into v_subst
     from hub.drone_geracoes g join hub.drone_solicitacoes s on s.id = g.solicitacao_id
    where s.cod_faz = v_sol.cod_faz and s.tipo = v_sol.tipo and g.status in ('fila', 'pronta');
+  -- a guarda sobre a publicação cobre o pedido que chegar entre o exists acima e este update
+  -- (drone_publicar_pedido trava só a linha da geração, não o advisory lock)
   update hub.drone_geracoes g set status = 'descartada'
     from hub.drone_solicitacoes s
    where s.id = g.solicitacao_id and s.cod_faz = v_sol.cod_faz and s.tipo = v_sol.tipo
-     and g.status in ('fila', 'pronta');
+     and g.status in ('fila', 'pronta')
+     and not (g.publicar_pedido_em is not null and g.publicacao_erro is null);
 
   insert into hub.drone_geracoes (solicitacao_id, infestacao_id, pedido_por, substitui_geracao_id)
   values (v_sol.id, v_inf, v_env.enviado_por, v_subst) returning id into v_id;
@@ -101,6 +104,105 @@ begin
 end $$;
 revoke all on function hub.drone_encadear_geracao(bigint) from public, anon, authenticated;
 grant execute on function hub.drone_encadear_geracao(bigint) to service_role;
+
+-- ── Travas: enquanto a infestação está sendo lida, o botão manual e a publicação esperam ──
+-- Envio de infestação da solicitação em fila/processando há menos de 2 h (mais que isso é considerado
+-- travado, mesma regra de drEnvioTravado no front) bloqueia gerar e publicar. A Normal não tem envio de
+-- infestação, então não é afetada. Corpos de 20261008090000_drone_parte2.sql (nenhuma migration posterior
+-- redefine estas duas funções), só com a checagem nova.
+create or replace function hub.drone_pedir_geracao(p_solicitacao_id bigint, p_escopo jsonb default null)
+returns bigint language plpgsql security definer set search_path = hub as $$
+declare v_sol hub.drone_solicitacoes; v_id bigint; v_inf bigint; v_ruins int[];
+begin
+  if not hub.pode_editar('drone') then
+    raise exception 'Sem permissão para gerar projetos de drone';
+  end if;
+  select * into v_sol from hub.drone_solicitacoes where id = p_solicitacao_id for update;
+  if v_sol.id is null then
+    raise exception 'Solicitação % não existe', p_solicitacao_id;
+  end if;
+  if v_sol.status in ('ok', 'cancelado') then
+    raise exception 'Solicitação % já está encerrada', p_solicitacao_id;
+  end if;
+  if exists (select 1 from hub.drone_envios e
+              where e.solicitacao_id = v_sol.id and e.tipo = 'infestacao'
+                and e.status in ('fila', 'processando') and e.enviado_em > now() - interval '2 hours') then
+    raise exception 'Os arquivos de infestação ainda estão sendo lidos. Espere a leitura terminar.';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('drone_geracao_' || v_sol.cod_faz || '_' || v_sol.tipo));
+  if exists (select 1 from hub.drone_geracoes g join hub.drone_solicitacoes s on s.id = g.solicitacao_id
+              where s.cod_faz = v_sol.cod_faz and s.tipo = v_sol.tipo and g.status in ('fila', 'processando', 'pronta')) then
+    raise exception 'Já existe uma prévia aberta desta fazenda. Publique ou descarte antes de gerar outra.';
+  end if;
+
+  if v_sol.tipo = 'normal' then
+    if p_escopo is null or (jsonb_array_length(coalesce(p_escopo->'incluir', '[]')) = 0
+                            and jsonb_array_length(coalesce(p_escopo->'remover', '[]')) = 0) then
+      raise exception 'Escolha ao menos um talhão para incluir, refazer ou remover';
+    end if;
+    select array_agg(i order by i) into v_ruins from (
+      select (e->>'talhao')::int i from jsonb_array_elements(coalesce(p_escopo->'incluir', '[]')) e
+      intersect
+      select r::int from jsonb_array_elements_text(coalesce(p_escopo->'remover', '[]')) r) x;
+    if v_ruins is not null then
+      raise exception 'Talhões marcados para incluir e remover ao mesmo tempo: %', v_ruins;
+    end if;
+    select array_agg(x.i order by x.i) into v_ruins
+      from (select (e->>'talhao')::int i from jsonb_array_elements(coalesce(p_escopo->'incluir', '[]')) e) x
+     where not exists (select 1 from hub.talhao_geom g where g.cod_faz = v_sol.cod_faz and g.talhao_num = x.i);
+    if v_ruins is not null then
+      raise exception 'Talhões que não existem na Base de hoje: %', v_ruins;
+    end if;
+    if exists (select 1 from jsonb_array_elements(coalesce(p_escopo->'incluir', '[]')) e
+                where e->>'fonte' = 'shape' and not exists (
+                  select 1 from hub.drone_envios v where v.id = (e->>'envio_id')::bigint
+                     and v.cod_faz = v_sol.cod_faz and v.tipo = 'ajuste' and v.status = 'ok')) then
+      raise exception 'O shape de ajuste ainda não foi processado (ou é de outra fazenda)';
+    end if;
+  else
+    select id into v_inf from hub.drone_infestacoes where solicitacao_id = v_sol.id order by id desc limit 1;
+    if v_inf is null then
+      raise exception 'Envie a infestação antes de gerar a Catação';
+    end if;
+  end if;
+
+  insert into hub.drone_geracoes (solicitacao_id, infestacao_id, escopo, pedido_por)
+  values (v_sol.id, v_inf, p_escopo, auth.uid()) returning id into v_id;
+  update hub.drone_solicitacoes
+     set status = 'em_elaboracao', iniciado_em = coalesce(iniciado_em, now()),
+         responsavel_id = coalesce(responsavel_id, auth.uid())
+   where id = v_sol.id;
+  return v_id;
+end $$;
+
+create or replace function hub.drone_publicar_pedido(p_geracao_id bigint, p_motivo text)
+returns void language plpgsql security definer set search_path = hub as $$
+declare v_g hub.drone_geracoes; v_tipo text; v_cod int; v_tem_rev boolean;
+begin
+  if not hub.pode_editar('drone') then
+    raise exception 'Sem permissão para publicar projetos de drone';
+  end if;
+  select * into v_g from hub.drone_geracoes where id = p_geracao_id for update;
+  if v_g.id is null or v_g.status <> 'pronta' then
+    raise exception 'A prévia % não está pronta para publicar', p_geracao_id;
+  end if;
+  select s.tipo, s.cod_faz into v_tipo, v_cod from hub.drone_solicitacoes s where s.id = v_g.solicitacao_id;
+  if exists (select 1 from hub.drone_envios e
+              where e.solicitacao_id = v_g.solicitacao_id and e.tipo = 'infestacao'
+                and e.status in ('fila', 'processando') and e.enviado_em > now() - interval '2 hours') then
+    raise exception 'Os arquivos de infestação ainda estão sendo lidos. Espere a leitura terminar.';
+  end if;
+  select exists (select 1 from hub.projetos p join hub.projeto_revisoes r on r.projeto_id = p.id
+                  where p.modulo_id = 'drone' and p.tipo = 'individual' and p.cod_faz = v_cod
+                    and r.documento = v_tipo) into v_tem_rev;
+  if v_tipo = 'normal' and v_tem_rev and length(trim(coalesce(p_motivo, ''))) = 0 then
+    raise exception 'Informe o motivo da nova revisão';
+  end if;
+  update hub.drone_geracoes
+     set publicar_pedido_em = now(), publicar_motivo = nullif(trim(p_motivo), ''), publicar_por = auth.uid(),
+         publicacao_erro = null, publicacao_iniciada_em = null
+   where id = p_geracao_id;
+end $$;
 
 notify pgrst, 'reload schema';
 commit;
