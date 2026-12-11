@@ -312,6 +312,21 @@ function drNotaCorrecao(talhoes){
   return talhoes.length?'Corrija os talhões marcados em vermelho e gere de novo: '+talhoes.join(', ')+'.'
     :'A seleção da tentativa anterior voltou. Confira e gere de novo.';
 }
+// Mesma regra de drone_publicar_pedido: só cobra motivo quando a Normal já tem revisão Normal.
+function drMotivoObrigatorio(doc,revs){return doc==='normal'&&(revs||[]).some(r=>r.documento==='normal');}
+// Por que o Publicar está travado (texto do próprio botão); null quando pode publicar.
+function drBloqueioPublicar({motivoObrigatorio,motivo,envioPendente}){
+  if(envioPendente)return'Espere a leitura dos arquivos';
+  if(motivoObrigatorio&&!String(motivo||'').trim())return'Escreva o motivo para publicar';
+  return null;
+}
+// O que um alerta da prévia pede: ver talhão no mapa (testado antes) ou atualizar obstáculos; resto fica só como aviso.
+function drAcaoAlerta(texto){
+  const t=String(texto||''),m=/^Talhão (\d+)/.exec(t);
+  if(m)return{tipo:'talhoes',talhoes:[Number(m[1])]};
+  if(/obstáculo/i.test(t))return{tipo:'obstaculos'};
+  return null;
+}
 function drIndicadoresPrevia(resumo,vigente,doc){
   const n=x=>typeof x==='number'?x:null,r=resumo||{},v=vigente||{},normal=doc==='normal';
   const area=n(r.aplicacao_ha),antes=n(v.area_ha);

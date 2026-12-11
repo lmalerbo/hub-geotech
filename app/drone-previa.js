@@ -132,7 +132,7 @@ function drPrevFechar(){
   document.removeEventListener('keydown',DRP.tecla);window.removeEventListener('resize',DRP.redim);
   DRP.desenho++;f.remove();
   // O campo do painel fica igual ao da janela: o que foi digitado aqui aparece lá.
-  const p=document.querySelector('.dr-mot-painel');if(p&&DRP.ger)p.value=DRP.motivo[DRP.ger.id]||'';
+  const p=document.querySelector('.dr-mot-painel');if(p&&DRP.ger){p.value=DRP.motivo[DRP.ger.id]||'';drAtualizarPublicar();}   // o Publicar do painel acompanha o motivo digitado na janela
 }
 
 async function drPrevMontar(ger){

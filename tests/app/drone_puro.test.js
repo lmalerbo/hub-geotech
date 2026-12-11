@@ -984,3 +984,172 @@ for (const [onde, campo, valor] of [['no descarte', 'cod', 99999], ['na recarga'
     r.D[campo] = campo === 'cod' ? 10372 : 'normal';
   });
 }
+
+// ── Publicar e alertas ──
+test('motivo só é obrigatório na Normal que já tem revisão Normal', () => {
+  assert.strictEqual(ctx.drMotivoObrigatorio('normal', [{ documento: 'normal', numero: 2 }]), true);
+  assert.strictEqual(ctx.drMotivoObrigatorio('normal', [{ documento: 'catacao', numero: 1 }]), false);
+  assert.strictEqual(ctx.drMotivoObrigatorio('normal', []), false);
+  assert.strictEqual(ctx.drMotivoObrigatorio('catacao', [{ documento: 'catacao', numero: 3 }]), false);
+});
+
+test('Publicar diz o que falta antes de confirmar', () => {
+  assert.strictEqual(ctx.drBloqueioPublicar({ motivoObrigatorio: true, motivo: '  ', envioPendente: false }), 'Escreva o motivo para publicar');
+  assert.strictEqual(ctx.drBloqueioPublicar({ motivoObrigatorio: true, motivo: 'Ajuste de talhão', envioPendente: false }), null);
+  assert.strictEqual(ctx.drBloqueioPublicar({ motivoObrigatorio: true, motivo: '', envioPendente: true }), 'Espere a leitura dos arquivos');
+  assert.strictEqual(ctx.drBloqueioPublicar({ motivoObrigatorio: false, motivo: undefined, envioPendente: false }), null);
+});
+
+test('alertas da prévia viram ação', () => {
+  const a = t => JSON.stringify(ctx.drAcaoAlerta(t));
+  assert.strictEqual(a('Talhão 12: aplicável 1.20 ha de 8.00 ha (abaixo de 50%).'), '{"tipo":"talhoes","talhoes":[12]}');
+  assert.strictEqual(a('Talhão 4: aplicável 0.10 ha de 2.00 ha infestados (abaixo de 50%; o resto caiu nos obstáculos).'), '{"tipo":"talhoes","talhoes":[4]}');
+  assert.strictEqual(a('Talhão 9 sem AREA_PROD na Base; contado como 0 na área total.'), '{"tipo":"talhoes","talhoes":[9]}');
+  assert.strictEqual(a('Obstáculos da classe 25 m têm mais de 24 meses.'), '{"tipo":"obstaculos"}');
+  assert.strictEqual(a('Nenhum obstáculo cadastrado na classe 50 m.'), '{"tipo":"obstaculos"}');
+  assert.strictEqual(ctx.drAcaoAlerta('Parte da infestação está fora dos talhões da fazenda e foi descartada.'), null);
+});
+
+const DRPV = vm.runInContext('DRP', ctx);
+const alertasPrevia = [
+  'Talhão 12: aplicável 1.20 ha de 8.00 ha (abaixo de 50%).',
+  'Talhão 4: aplicável 0.10 ha de 2.00 ha infestados (abaixo de 50%; o resto caiu nos obstáculos).',
+  'Nenhum obstáculo cadastrado na classe 50 m.',
+];
+const gerPronta = { id: 21, solicitacao_id: 1, status: 'pronta', alertas: alertasPrevia, resumo: { aplicacao_ha: 50, cobertura_pct: 90 } };
+
+test('painel da prévia da Normal: motivo obrigatório trava o Publicar e os alertas ganham ação', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], ger: [gerPronta] });
+  D.info.revs = [{ documento: 'normal', numero: 1 }];
+  for (const k of Object.keys(DRPV.motivo)) delete DRPV.motivo[k];
+  const p = ctx.drPainel_previa(), t = p.corpo + p.rodape;
+  assert.ok(t.includes('(obrigatório)'));
+  assert.ok(t.includes('aria-required="true"'));
+  assert.match(p.rodape, /id="dr-publicar"[^>]*disabled/);
+  assert.ok(t.includes('Escreva o motivo para publicar'));
+  assert.ok(t.includes('Ver no mapa') && t.includes('Atualizar obstáculos'));
+  assert.ok(t.includes('Os alertas não impedem publicar.'));
+  assert.strictEqual((t.match(/Ver no mapa/g) || []).length, 2);
+  assert.strictEqual((t.match(/Atualizar obstáculos/g) || []).length, 1);   // o alerta do talhão 4 fala de obstáculos, mas a ação é o mapa
+  assert.ok(p.corpo.includes('drDestacarTalhoes([12]'));
+  DRPV.motivo[21] = 'Ajuste';
+  const q = ctx.drPainel_previa(), tq = q.corpo + q.rodape;
+  assert.ok(!tq.includes('Escreva o motivo para publicar'));
+  assert.ok(!/id="dr-publicar"[^>]*disabled/.test(q.rodape));
+  assert.ok(tq.includes('value="Ajuste"'));
+  delete DRPV.motivo[21];
+});
+
+test('painel da prévia: Normal sem revisão Normal e Catação não pedem motivo', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], ger: [gerPronta] });
+  D.info.revs = [{ documento: 'catacao', numero: 1 }];
+  const n = ctx.drPainel_previa(), tn = n.corpo + n.rodape;
+  assert.ok(!tn.includes('(obrigatório)') && !tn.includes('aria-required'));
+  assert.ok(!/id="dr-publicar"[^>]*disabled/.test(n.rodape));
+  assert.ok(n.rodape.includes('Publicar no portal'));
+  const c = montarDR({ sols: [solCat], ger: [{ ...gerPronta, solicitacao_id: 2, alertas: [] }], envios: [envInf('fila', 5)] });
+  c.info.revs = [{ documento: 'catacao', numero: 3 }];
+  const tc = ctx.drPainel_previa();
+  assert.ok(!tc.corpo.includes('(obrigatório)'));
+  assert.match(tc.rodape, /id="dr-publicar"[^>]*disabled/);          // leitura pendente continua travando
+  assert.ok(tc.rodape.includes('Espere a leitura dos arquivos'));
+});
+
+test('alerta sem ação não ganha botão', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], ger: [{ ...gerPronta, alertas: ['Parte da infestação está fora dos talhões da fazenda e foi descartada.'] }] });
+  D.info.revs = [];
+  const p = ctx.drPainel_previa();
+  assert.ok(!p.corpo.includes('Ver no mapa') && !p.corpo.includes('Atualizar obstáculos'));
+  assert.ok(p.corpo.includes('Os alertas não impedem publicar.'));
+});
+
+test('drAtualizarPublicar mexe só no botão Publicar, sem redesenhar o painel', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], ger: [gerPronta] });
+  D.info.revs = [{ documento: 'normal', numero: 1 }];
+  const btn = { disabled: false, innerHTML: '', textContent: '' };
+  ctx.document = { getElementById: id => id === 'dr-publicar' ? btn : null };
+  DRPV.motivo[21] = '   ';
+  ctx.drAtualizarPublicar();
+  assert.strictEqual(btn.disabled, true);
+  assert.ok(btn.textContent.includes('Escreva o motivo para publicar'));
+  DRPV.motivo[21] = 'Ajuste de talhão';
+  ctx.drAtualizarPublicar();
+  assert.strictEqual(btn.disabled, false);
+  assert.ok(btn.innerHTML.includes('Publicar no portal'));
+  delete DRPV.motivo[21];
+  ctx.document = { createElement: () => ({}), getElementById: () => null };
+});
+
+function prepararPublicar({ confirma = true, falha = false } = {}) {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], ger: [gerPronta] });
+  D.info.revs = [{ documento: 'normal', numero: 1 }];
+  D.destaque = new Set([12]);
+  const chamadas = [], confirmacoes = [], erros = [], fases = [];
+  ctx.window = {};
+  ctx.document = { createElement: () => ({}), getElementById: () => null };
+  ctx.Mo = { ocupado: () => async () => {} };
+  ctx.confirmar = async (t, o) => { confirmacoes.push(t); return confirma; };
+  ctx.drRpc = async (n, a) => { chamadas.push([n, a]); if (falha) throw new Error('sem rede'); return null; };
+  ctx.drCarregarFazenda = async () => { fases.push('recarregou'); };
+  ctx.drCarregarPainel = () => {};
+  ctx.drAtualizarSelecaoMapa = () => { fases.push('mapa:' + D.destaque.size); };
+  ctx.drErro = e => erros.push(String(e.message || e));
+  return { D, chamadas, confirmacoes, erros, fases };
+}
+
+test('Publicar bloqueado (motivo vazio) não confirma nem chama o banco', async () => {
+  const r = prepararPublicar();
+  for (const k of Object.keys(DRPV.motivo)) delete DRPV.motivo[k];
+  await ctx.drPublicar(21);
+  assert.strictEqual(r.confirmacoes.length, 0);
+  assert.strictEqual(r.chamadas.length, 0);
+  assert.strictEqual(r.D.destaque.size, 1);
+});
+
+test('Publicar com motivo: chama o banco e tira o destaque de "Ver no mapa"', async () => {
+  const r = prepararPublicar();
+  DRPV.motivo[21] = 'Ajuste';
+  await ctx.drPublicar(21);
+  assert.strictEqual(JSON.stringify(r.chamadas), JSON.stringify([['drone_publicar_pedido', { p_geracao_id: 21, p_motivo: 'Ajuste' }]]));
+  assert.strictEqual(r.D.destaque.size, 0);
+  assert.ok(r.fases.includes('mapa:0'));
+  delete DRPV.motivo[21];
+});
+
+test('Publicar cancelado ou com falha mantém o destaque', async () => {
+  DRPV.motivo[21] = 'Ajuste';
+  let r = prepararPublicar({ confirma: false });
+  await ctx.drPublicar(21);
+  assert.strictEqual(r.chamadas.length, 0);
+  assert.strictEqual(r.D.destaque.size, 1);
+  r = prepararPublicar({ falha: true });
+  await ctx.drPublicar(21);
+  assert.strictEqual(r.erros.length, 1);
+  assert.strictEqual(r.D.destaque.size, 1);
+  delete DRPV.motivo[21];
+});
+
+test('Descartar tira o destaque depois que o banco responde; cancelar mantém', async () => {
+  let r = prepararPublicar({ confirma: false });
+  await ctx.drDescartar(21);
+  assert.strictEqual(r.chamadas.length, 0);
+  assert.strictEqual(r.D.destaque.size, 1);
+  r = prepararPublicar();
+  await ctx.drDescartar(21);
+  assert.strictEqual(JSON.stringify(r.chamadas), JSON.stringify([['drone_descartar', { p_geracao_id: 21 }]]));
+  assert.strictEqual(r.D.destaque.size, 0);
+  assert.ok(r.fases.includes('mapa:0'));
+  r = prepararPublicar({ falha: true });
+  await ctx.drDescartar(21);
+  assert.strictEqual(r.D.destaque.size, 1);
+});
+
+test('Publicar: se a fazenda mudar durante a espera, o destaque da outra fazenda não é apagado', async () => {
+  const r = prepararPublicar();
+  DRPV.motivo[21] = 'Ajuste';
+  ctx.drRpc = async () => { r.D.cod = 99999; r.D.destaque = new Set([7]); return null; };
+  await ctx.drPublicar(21);
+  assert.deepStrictEqual([...r.D.destaque], [7]);
+  r.D.cod = 10372;
+  delete DRPV.motivo[21];
+});

@@ -573,23 +573,44 @@ function drPainel_previa(){
   const {ger}=drAtual(),doc=DR.doc,x=DR.geo[doc],
     ind=drIndicadoresPrevia(ger.resumo,{area_ha:x?.area_ha,cobertura_pct:DR.geo.cobertura_pct},doc),
     dA=ind.deltaArea,al=ger.alertas||[];
-  const cat=doc==='catacao',orig=DR.info.origem,pend=cat&&drEnvioPendente(drEnvioCatacao(),new Date());
+  const cat=doc==='catacao',orig=DR.info.origem,obrig=drMotivoObrigatorio(doc,DR.info.revs),bloqueio=drBloqueioDaPrevia(ger.id);
   const origem=cat&&orig&&(orig.gerId==null||orig.gerId===ger.id)?drOrigemPrevia(orig.inf,orig.substituida).map(([a,b])=>drLinhaResumo(a,b)).join(''):'';
   const areaDelta=dA==null?(x?'':'<em>primeira revisão</em>')
     :`<em class="${dA>=0?'up':'dn'}">${dA>=0?'+ ':'− '}${fmtNum(Math.abs(dA))} ha</em>`;
   const indic=`<div class="drp-indic"><div><small>Área de aplicação</small><b>${ind.area==null?'—':fmtNum(ind.area)+' ha'}</b>${areaDelta}</div>`
     +(doc==='normal'?`<div><small>Cobertura da fazenda</small><b>${ind.cob==null?'—':Math.floor(ind.cob)+'%'}</b>${ind.cobAntes==null?'':`<em>antes ${Math.floor(ind.cobAntes)}%</em>`}</div>`:'')+'</div>';
   const alertas=al.length
-    ?`<h3 class="dr-sec">${drPlural(al.length,'alerta','alertas')}</h3>`+al.map(a=>`<div class="drp-alerta"><span aria-hidden="true" class="ico">${/meses/i.test(a)?'history':/fora/i.test(a)?'wrong_location':'warning'}</span><span>${esc(a)}</span></div>`).join('')
+    ?`<h3 class="dr-sec">${drPlural(al.length,'alerta','alertas')}</h3>`+al.map(a=>`<div class="drp-alerta"><span aria-hidden="true" class="ico">${/meses/i.test(a)?'history':/fora/i.test(a)?'wrong_location':'warning'}</span><span class="drp-alerta-txt">${esc(a)}</span>${drBotaoAlerta(drAcaoAlerta(a))}</div>`).join('')
+      +'<div class="dr-nota"><span aria-hidden="true" class="ico">info</span><span>Os alertas não impedem publicar.</span></div>'
     :'<p class="dr-msg-l">Sem alertas.</p>';
   return{sobre:`Prévia · ${drNomeDoc(doc)} Rev${drRevProx(doc)}`,titulo:'Confira antes de publicar',
     corpo:`<button type="button" class="drp-capa" id="dr-pdf" onclick="drPrevAbrir()" title="Abrir a prévia" aria-label="Abrir a prévia"></button>`
       +indic+(doc==='normal'&&ger.escopo?drLinhaResumo('Sai do projeto',(ger.escopo.remover||[]).join(', ')||'nenhum'):'')+origem+alertas
       +(ger.publicacao_erro?`<div class="dr-err">Falha ao publicar: ${esc(ger.publicacao_erro)}</div>`:'')
-      +`<label class="dr-campo">Motivo da revisão<input class="dr-mot-painel" data-foco="motivo" value="${esc(DRP.motivo[ger.id]||'')}" oninput="DRP.motivo[${Number(ger.id)}]=this.value"></label>`
+      +`<label class="dr-campo">Motivo da revisão${obrig?' (obrigatório)':''}<input class="dr-mot-painel" data-foco="motivo"${obrig?' aria-required="true"':''} value="${esc(DRP.motivo[ger.id]||'')}" oninput="DRP.motivo[${Number(ger.id)}]=this.value;drAtualizarPublicar()"></label>`
       +(cat?drSoltaInfestacao('Enviar novo levantamento','.shp + .shx + .dbf + .prj, ou .zip. Substitui a Catação inteira.'):''),
     rodape:`<div class="dr-rodape-l"><button class="dr-btn2 perigo" onclick="drDescartar(${Number(ger.id)})"><span aria-hidden="true" class="ico">undo</span> Descartar</button>
-      <button class="dr-btn" ${pend?'disabled':''} onclick="drPublicar(${Number(ger.id)})"><span aria-hidden="true" class="ico">publish</span> Publicar no portal</button></div>`};
+      <button class="dr-btn" id="dr-publicar" ${bloqueio?'disabled':''} onclick="drPublicar(${Number(ger.id)})">${bloqueio?esc(bloqueio):DR_ROTULO_PUBLICAR}</button></div>`};
+}
+const DR_ROTULO_PUBLICAR='<span aria-hidden="true" class="ico">publish</span> Publicar no portal';
+// Por que o Publicar da prévia está travado (null = liberado). Lê o motivo digitado no painel, sem redesenhar nada.
+function drBloqueioDaPrevia(gerId){
+  return drBloqueioPublicar({motivoObrigatorio:drMotivoObrigatorio(DR.doc,DR.info&&DR.info.revs),motivo:DRP.motivo[gerId],
+    envioPendente:DR.doc==='catacao'&&drEnvioPendente(drEnvioCatacao(),new Date())});
+}
+// Botão no fim do alerta: talhão vai para o mapa, obstáculo abre a janela de Obstáculos.
+function drBotaoAlerta(acao){
+  if(!acao)return'';
+  const [rot,fn]=acao.tipo==='talhoes'?['Ver no mapa',`drDestacarTalhoes(${JSON.stringify(acao.talhoes)},{enquadrar:true})`]:['Atualizar obstáculos','droAbrir()'];
+  return`<button type="button" class="drp-alerta-acao" onclick="${fn}">${rot}</button>`;
+}
+// Digitar o motivo só liga/desliga o Publicar: o painel não é redesenhado, então o foco fica no campo.
+function drAtualizarPublicar(){
+  const b=document.getElementById('dr-publicar'),{ger}=drAtual();if(!b||!ger)return;
+  const bloqueio=drBloqueioDaPrevia(ger.id);
+  b.disabled=!!bloqueio;
+  if(bloqueio)b.textContent=bloqueio;
+  else b.innerHTML=DR_ROTULO_PUBLICAR;   // esc-ok: texto fixo do app
 }
 
 function drPainel_publicando(){
@@ -734,7 +755,9 @@ async function drGerarCatacao(){
 // Depois do pedido, drVooPublicacao (no redesenho) põe o drone para voar até o agente publicar.
 async function drPublicar(id){
   drLimparErro();
-  const btn=drBotao();
+  const bloqueio=drBloqueioDaPrevia(id);
+  if(bloqueio){drErro(bloqueio);return;}   // defesa: o botão do painel já vem desabilitado; o da janela da prévia não
+  const btn=drBotao(),cod=DR.cod,doc=DR.doc;
   let fim=()=>{};
   try{
     const mot=DRP.motivo[id]||'';
@@ -742,6 +765,7 @@ async function drPublicar(id){
     fim=Mo.ocupado(btn);
     await drRpc('drone_publicar_pedido',{p_geracao_id:id,p_motivo:mot});
     fim(true);
+    drLimparDestaque(cod,doc);
     await drCarregarFazenda();drCarregarPainel();
   }catch(e){fim(false);drErro(e);}
 }
@@ -761,15 +785,21 @@ async function drEncerrar(){
 
 async function drDescartar(id){
   drLimparErro();
-  const btn=drBotao();
+  const btn=drBotao(),cod=DR.cod,doc=DR.doc;
   let fim=()=>{};
   try{
     if(!await confirmar('Descartar esta prévia?',{titulo:'Descartar',ok:'Descartar',perigo:true}))return;
     fim=Mo.ocupado(btn);
     await drRpc('drone_descartar',{p_geracao_id:id});
     fim(true);
+    drLimparDestaque(cod,doc);
     await drCarregarFazenda();drCarregarPainel();
   }catch(e){fim(false);drErro(e);}
+}
+// Zera o contorno de "Ver no mapa" depois que a prévia sai de cena; se trocou de fazenda ou de documento durante a espera, não mexe no que é de lá.
+function drLimparDestaque(cod,doc){
+  if(DR.cod!==cod||DR.doc!==doc)return;
+  DR.destaque=new Set();drAtualizarSelecaoMapa();
 }
 // Erro de geração na Normal: descarta a tentativa e volta para a montagem com a mesma seleção,
 // marcando em vermelho os talhões que o erro cita. Sem confirmação: a seleção volta inteira.
