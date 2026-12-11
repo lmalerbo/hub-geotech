@@ -4,9 +4,29 @@
 function driColuna(sol){
   const g=sol&&sol.geracao;
   if(!g)return'solicitacoes';
-  if(['fila','processando','erro'].includes(g.status))return'desenvolvimento';
-  if(g.status==='pronta')return g.publicar_pedido_em||g.publicacao_erro?'desenvolvimento':'analisar';
+  if(g.status==='erro')return'analisar';
+  if(g.status==='fila'||g.status==='processando')return'desenvolvimento';
+  if(g.status==='pronta')return g.publicar_pedido_em&&!g.publicacao_erro?'desenvolvimento':'analisar';
   return'solicitacoes';
+}
+// Em curso = a máquina está trabalhando: geração na fila/processando ou publicação pedida e sem erro.
+function driEmCurso(g){
+  if(!g)return false;
+  if(g.status==='fila'||g.status==='processando')return true;
+  return g.status==='pronta'&&!!g.publicar_pedido_em&&!g.publicacao_erro;
+}
+// Ordem de A analisar: erros primeiro; em cada grupo, o mais recente no topo.
+function driCompararAnalisar(a,b){
+  const erro=x=>{const s=driSituacao(x);return s&&s.cls==='erro'?0:1;};
+  const t=x=>Date.parse(x.geracao&&x.geracao.concluido_em)||0;
+  return erro(a)-erro(b)||t(b)-t(a);
+}
+// Texto da ação que fecha o cartão de A analisar (o cartão inteiro abre a fazenda; isto só diz o que vai acontecer).
+function driRotuloAcao(sol,editor){
+  if(driColuna(sol)!=='analisar')return'';
+  if(!editor)return'Ver detalhes →';
+  const sit=driSituacao(sol);
+  return sit&&sit.cls==='erro'?'Abrir para corrigir →':'Conferir →';
 }
 function driSituacao(sol){
   const g=sol.geracao;
@@ -48,8 +68,7 @@ function driAndamento(painel){
   return!!(painel&&(painel.solicitacoes||[]).some(x=>{
     const g=x.geracao;
     if(!g)return false;
-    if(g.status==='fila'||g.status==='processando')return true;
-    return g.status==='pronta'&&!!g.publicar_pedido_em&&!g.publicacao_erro;
+    return driEmCurso(g);
   }));
 }
 function driAtencaoItens(painel,chave){
@@ -63,19 +82,19 @@ function driCartaoHtml(sol,opts){
   const col=driColuna(sol), sit=driSituacao(sol);
   const tipo=sol.tipo==='catacao'?'catacao':'normal';
   const cod=Number(sol.cod_faz);
-  const emCurso=!!g&&(g.status==='fila'||g.status==='processando');
+  const emCurso=driEmCurso(g), rotulo=driRotuloAcao(sol,!!o.editor);
   let pe='';
   if(col==='solicitacoes'){
     const dt=sol.data_desejada?'para '+new Date(sol.data_desejada+'T12:00').toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}):'sem data';
     pe=`<div class="dri-pe"><span>${esc(sol.solicitante||'')} · <span data-quando="${esc(sol.criado_em)}">${esc(driQuando(sol.criado_em,agora))}</span></span><span>${esc(dt)}</span></div>`;
   }else if(col==='desenvolvimento'&&emCurso){
-    pe=`<div class="dri-pe"><span></span><span data-desde="${esc(sol.geracao.pedido_em||sol.pedido_em||'')}">${esc(driDesde(sol.geracao.pedido_em||sol.pedido_em,agora))}</span></div>`;
-  }else if(col==='analisar'){
-    const conf=o.editor?`<button class="dri-conferir" onclick="event.stopPropagation();driAbrirFazenda(${cod},'${tipo}')">Conferir</button>`:'';
-    pe=`<div class="dri-pe"><span>gerada há <span data-desde="${esc(g.concluido_em)}">${esc(driDesde(g.concluido_em,agora))}</span></span>${conf}</div>`;
+    const desde=g.publicar_pedido_em||g.pedido_em||sol.pedido_em||'';
+    pe=`<div class="dri-pe"><span></span><span data-desde="${esc(desde)}">${esc(driDesde(desde,agora))}</span></div>`;
+  }else if(col==='analisar'&&!(sit&&sit.cls==='erro')){
+    pe=`<div class="dri-pe"><span>gerada há <span data-desde="${esc(g.concluido_em)}">${esc(driDesde(g.concluido_em,agora))}</span></span><span class="dri-acao">${esc(rotulo)}</span></div>`;
   }
   const situ=sit?`<div class="dri-sit${sit.cls?' dri-'+sit.cls:''}">${sit.ico?`<span aria-hidden="true" class="ico">${sit.ico}</span>`:''}<span>${esc(sit.txt)}</span></div>`:'';
-  const trilho=emCurso?'<div class="dri-trilho"><i></i></div>':sit&&sit.cls==='erro'?'<div class="dri-acao">Abrir para corrigir →</div>':'';
+  const trilho=emCurso?'<div class="dri-trilho"><i></i></div>':sit&&sit.cls==='erro'?`<div class="dri-acao">${esc(rotulo)}</div>`:'';
   return`<div class="dri-card${sit&&sit.cls==='erro'?' erro':''}" role="button" tabindex="0" data-id="${esc(sol.id)}" data-cod="${cod}" data-tipo="${tipo}" onclick="driAbrirFazenda(${cod},'${tipo}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
     <div class="dri-l1"><span class="dr-cod">${cod}</span><b>${esc(sol.fazenda)}</b><span class="dri-tipo dri-${tipo==='catacao'?'C':'N'}">${tipo==='catacao'?'Catação':'Normal'}</span></div>
     ${situ}${trilho}${pe}
@@ -117,7 +136,7 @@ function driDesenhar(painel){
   g.solicitacoes.sort((a,b)=>t(a.criado_em)-t(b.criado_em));
   const pedido=s=>(s.geracao&&s.geracao.pedido_em)||s.pedido_em;
   g.desenvolvimento.sort((a,b)=>t(pedido(a))-t(pedido(b)));
-  g.analisar.sort((a,b)=>t(b.geracao.concluido_em)-t(a.geracao.concluido_em));
+  g.analisar.sort(driCompararAnalisar);
   const porId=new Map(), novos={};
   DRI_COLUNAS.forEach(c=>{
     novos[c]=g[c].map(s=>{const n={id:String(s.id),ass:JSON.stringify(s)+'|'+editor,sol:s};porId.set(n.id,n);return n;});

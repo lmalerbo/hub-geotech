@@ -149,9 +149,9 @@ test('coluna do Início segue a esteira (spec §3.1)', () => {
   assert.strictEqual(ctx.driColuna({ status: 'aguardando_obstaculos' }), 'solicitacoes');
   assert.strictEqual(c({ status: 'fila' }), 'desenvolvimento');
   assert.strictEqual(c({ status: 'processando' }), 'desenvolvimento');
-  assert.strictEqual(c({ status: 'erro', erro: 'x' }), 'desenvolvimento');
+  assert.strictEqual(c({ status: 'erro', erro: 'x' }), 'analisar');
   assert.strictEqual(c({ status: 'pronta', publicar_pedido_em: '2026-10-28T10:00Z' }), 'desenvolvimento');
-  assert.strictEqual(c({ status: 'pronta', publicar_pedido_em: '2026-10-28T10:00Z', publicacao_erro: 'x' }), 'desenvolvimento');
+  assert.strictEqual(c({ status: 'pronta', publicar_pedido_em: '2026-10-28T10:00Z', publicacao_erro: 'x' }), 'analisar');
   assert.strictEqual(c({ status: 'pronta' }), 'analisar');
 });
 
@@ -201,7 +201,7 @@ test('itens da Atenção aceitam código solto (painel antigo) e objeto (painel 
   assert.strictEqual(ctx.driAtencaoItens({}, 'incompletas').length, 0);
 });
 
-test('cartão: data-id, nome escapado e Conferir só para quem edita', () => {
+test('cartão: data-id, nome escapado e "Conferir →" só para quem edita', () => {
   const sol = { id: 7, cod_faz: 10, fazenda: 'Faz <b>', tipo: 'catacao', status: 'em_elaboracao',
     criado_em: '2026-10-28T10:00Z', geracao: { status: 'pronta', alertas: 0, concluido_em: '2026-10-28T11:00Z' } };
   const agora = new Date('2026-10-28T12:00Z');
@@ -210,8 +210,57 @@ test('cartão: data-id, nome escapado e Conferir só para quem edita', () => {
   assert.match(ed, /data-id="7"/);
   assert.match(ed, /Faz &lt;b&gt;/);
   assert.match(ed, /Catação/);
-  assert.match(ed, />Conferir</);
-  assert.doesNotMatch(le, />Conferir</);
+  assert.match(ed, /Conferir →/);
+  assert.doesNotMatch(le, /Conferir →/);
+});
+
+const TI = '2026-12-10T10:00:00Z';
+test('Início: erro vai para A analisar; publicação em andamento fica em desenvolvimento', () => {
+  const s = g => ({ id: 1, geracao: g });
+  assert.strictEqual(ctx.driColuna(s({ status: 'erro', erro: 'x' })), 'analisar');
+  assert.strictEqual(ctx.driColuna(s({ status: 'pronta', publicar_pedido_em: TI, publicacao_erro: 'falhou' })), 'analisar');
+  assert.strictEqual(ctx.driColuna(s({ status: 'pronta', publicar_pedido_em: TI })), 'desenvolvimento');
+  assert.strictEqual(ctx.driColuna(s({ status: 'fila' })), 'desenvolvimento');
+  assert.strictEqual(ctx.driColuna(s({ status: 'pronta' })), 'analisar');
+  assert.strictEqual(ctx.driEmCurso({ status: 'pronta', publicar_pedido_em: TI }), true);
+  assert.strictEqual(ctx.driEmCurso({ status: 'pronta', publicar_pedido_em: TI, publicacao_erro: 'x' }), false);
+});
+
+test('Início: em A analisar, erros primeiro e depois a prévia mais recente', () => {
+  const p = (id, status, concluido_em, extra) => ({ id, geracao: { status, concluido_em, ...extra } });
+  const lista = [
+    p(1, 'pronta', '2026-12-10T10:00:00Z'),
+    p(2, 'erro', '2026-12-09T10:00:00Z', { erro: 'x' }),
+    p(3, 'pronta', '2026-12-10T11:00:00Z'),
+    p(4, 'pronta', '2026-12-08T10:00:00Z', { publicar_pedido_em: TI, publicacao_erro: 'y' }),
+  ];
+  assert.deepStrictEqual(lista.sort(ctx.driCompararAnalisar).map(x => x.id), [2, 4, 3, 1]);
+});
+
+test('Início: cartão com um só jeito de abrir e ação conforme o papel', () => {
+  const base = { id: 7, cod_faz: 10974, fazenda: 'Pedra', tipo: 'normal', criado_em: TI };
+  const erro = { ...base, geracao: { status: 'erro', erro: 'O shape enviado não cobre os talhões 3, 10.', concluido_em: TI } };
+  const pronta = { ...base, geracao: { status: 'pronta', concluido_em: TI, alertas: 0 } };
+  assert.strictEqual(ctx.driRotuloAcao(erro, true), 'Abrir para corrigir →');
+  assert.strictEqual(ctx.driRotuloAcao(erro, false), 'Ver detalhes →');
+  assert.strictEqual(ctx.driRotuloAcao(pronta, true), 'Conferir →');
+  assert.strictEqual(ctx.driRotuloAcao(pronta, false), 'Ver detalhes →');
+  assert.strictEqual(ctx.driRotuloAcao({ ...base, geracao: { status: 'fila' } }, true), '');
+  const agora = new Date('2026-12-10T10:30:00Z');
+  const hp = ctx.driCartaoHtml(pronta, { editor: true, agora });
+  assert.ok(!hp.includes('<button'));
+  assert.ok(hp.includes('Conferir →') && hp.includes('gerada há'));
+  const he = ctx.driCartaoHtml(erro, { editor: false, agora });
+  assert.ok(he.includes('Ver detalhes →'));
+  assert.ok(!he.includes('Abrir para corrigir') && !he.includes('gerada há'));
+});
+
+test('Início: cartão publicando anda e conta desde o pedido de publicação', () => {
+  const pub = { id: 8, cod_faz: 1, fazenda: 'F', tipo: 'normal', pedido_em: '2026-12-10T08:00:00Z',
+    geracao: { status: 'pronta', pedido_em: '2026-12-10T08:00:00Z', publicar_pedido_em: '2026-12-10T09:50:00Z' } };
+  const h = ctx.driCartaoHtml(pub, { editor: true, agora: new Date('2026-12-10T10:00:00Z') });
+  assert.ok(h.includes('dri-trilho'));
+  assert.ok(h.includes('10 min'));
 });
 
 test('plano de reconciliação dos cartões por data-id', () => {
@@ -224,7 +273,7 @@ test('plano de reconciliação dos cartões por data-id', () => {
 
 test('cartão de erro convida a abrir para corrigir', () => {
   const sol = { id: 8, cod_faz: 11, fazenda: 'F', tipo: 'normal', status: 'em_elaboracao', geracao: { status: 'erro', erro: 'x' } };
-  assert.match(ctx.driCartaoHtml(sol, { editor: false }), /dri-card erro[\s\S]*Abrir para corrigir →/);
+  assert.match(ctx.driCartaoHtml(sol, { editor: true }), /dri-card erro[\s\S]*Abrir para corrigir →/);
   assert.doesNotMatch(ctx.driCartaoHtml({ ...sol, geracao: { status: 'fila' } }, { editor: false }), /Abrir para corrigir/);
 });
 

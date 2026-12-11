@@ -44,7 +44,10 @@ var solicitacoes=[
   sol({id:6,cod:10087,faz:'Serrinha',tipo:'catacao',status:'em_elaboracao',ger:{status:'erro',erro:'infestação sem feições dentro dos talhões',pedido_em:h(600)}}),
   sol({id:7,cod:10533,faz:'Ouro Verde',tipo:'normal',status:'em_elaboracao',ger:{status:'pronta',alertas:0,pedido_em:h(3),publicar_pedido_em:h(3),concluido_em:h(60)}}),
   sol({id:8,cod:10299,faz:'Bela Vista',tipo:'normal',status:'em_elaboracao',ger:{status:'pronta',alertas:2,pedido_em:h(60),concluido_em:h(20)}}),
-  sol({id:9,cod:10372,faz:'Boa Vista',tipo:'catacao',status:'em_elaboracao',ger:{status:'pronta',alertas:0,pedido_em:h(180),concluido_em:h(120)}})
+  sol({id:9,cod:10372,faz:'Boa Vista',tipo:'catacao',status:'em_elaboracao',ger:{status:'pronta',alertas:0,pedido_em:h(180),concluido_em:h(120)}}),
+  sol({id:10,cod:10612,faz:'Rio Claro',tipo:'normal',status:'em_elaboracao',ger:{status:'erro',erro:'O shape enviado não cobre os talhões 3, 10.',pedido_em:h(90),concluido_em:h(85)}}),
+  sol({id:11,cod:10745,faz:'Campo Alegre',tipo:'normal',status:'em_elaboracao',ger:{status:'pronta',alertas:0,pedido_em:h(240),concluido_em:h(200),publicar_pedido_em:h(30),publicacao_erro:'Tempo esgotado ao enviar ao portal.'}}),
+  sol({id:12,cod:10830,faz:'Morro Azul',tipo:'normal',status:'em_elaboracao',ger:{status:'pronta',alertas:0,pedido_em:h(120),concluido_em:h(100),publicar_pedido_em:h(2)}})
 ];
 var PAINEL={
   solicitacoes:Q.has('vazio')?[]:solicitacoes,
