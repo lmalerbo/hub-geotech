@@ -277,15 +277,47 @@ test('cartão de erro convida a abrir para corrigir', () => {
   assert.doesNotMatch(ctx.driCartaoHtml({ ...sol, geracao: { status: 'fila' } }, { editor: false }), /Abrir para corrigir/);
 });
 
-test('etapa ativa segue a geração', () => {
-  assert.strictEqual(ctx.drEtapaAtiva(null, null), 0);
-  assert.strictEqual(ctx.drEtapaAtiva({ status: 'solicitado' }, null), 0);
-  assert.strictEqual(ctx.drEtapaAtiva({}, { status: 'fila' }), 1);
-  assert.strictEqual(ctx.drEtapaAtiva({}, { status: 'processando' }), 1);
-  assert.strictEqual(ctx.drEtapaAtiva({}, { status: 'erro' }), 1);
-  assert.strictEqual(ctx.drEtapaAtiva({}, { status: 'pronta' }), 2);
-  assert.strictEqual(ctx.drEtapaAtiva({}, { status: 'pronta', publicar_pedido_em: 'x' }), 3);
-  assert.strictEqual(ctx.drEtapaAtiva({}, { status: 'pronta', publicar_pedido_em: 'x', publicacao_erro: 'falhou' }), 2);
+const TE = '2026-12-10T10:00:00Z';
+test('trilha: mesmos 4 passos nos dois documentos, o 1º conforme o documento', () => {
+  const n = ctx.drEtapas({ doc: 'normal', est: 'montando', ger: null, edita: true });
+  assert.deepStrictEqual([...n.titulos], ['Montar revisão', 'Gerar prévia', 'Conferir', 'Publicado']);
+  assert.strictEqual(n.ativa, 0);
+  const c = ctx.drEtapas({ doc: 'catacao', est: 'catacao', ger: null, edita: true });
+  assert.deepStrictEqual([...c.titulos], ['Enviar infestação', 'Gerar prévia', 'Conferir', 'Publicado']);
+  assert.strictEqual(c.mostra, true);
+});
+
+test('trilha: leitura e geração ocupam o passo 2; publicação, o 4', () => {
+  const e = est => ctx.drEtapas({ doc: 'catacao', est, ger: { status: 'fila' }, edita: true });
+  assert.strictEqual(e('lendo').ativa, 1);
+  assert.strictEqual(e('lendo').titulos[1], 'Lendo arquivos');
+  assert.strictEqual(e('lendo').ocupado, true);
+  assert.strictEqual(e('gerando').titulos[1], 'Gerando prévia');
+  const p = ctx.drEtapas({ doc: 'normal', est: 'publicando', ger: { status: 'pronta', publicar_pedido_em: TE }, edita: true });
+  assert.strictEqual(p.ativa, 3);
+  assert.strictEqual(p.titulos[3], 'Publicando');
+  assert.strictEqual(p.ocupado, true);
+});
+
+test('trilha: erro marca o passo que falhou', () => {
+  const g = ctx.drEtapas({ doc: 'normal', est: 'erro', ger: { status: 'erro' }, edita: true });
+  assert.strictEqual(g.ativa, 1);
+  assert.strictEqual(g.erro, true);
+  assert.strictEqual(g.titulos[1], 'Falhou ao gerar');
+  assert.strictEqual(g.ocupado, false);
+  const p = ctx.drEtapas({ doc: 'normal', est: 'previa', ger: { status: 'pronta', publicar_pedido_em: TE, publicacao_erro: 'x' }, edita: true });
+  assert.strictEqual(p.ativa, 3);
+  assert.strictEqual(p.erro, true);
+  assert.strictEqual(p.titulos[3], 'Falhou ao publicar');
+  const ok = ctx.drEtapas({ doc: 'normal', est: 'previa', ger: { status: 'pronta' }, edita: true });
+  assert.strictEqual(ok.ativa, 2);
+  assert.strictEqual(ok.erro, false);
+});
+
+test('trilha: quem só lê vê a trilha só com algo em andamento', () => {
+  assert.strictEqual(ctx.drEtapas({ doc: 'normal', est: 'montando', ger: null, edita: false }).mostra, false);
+  assert.strictEqual(ctx.drEtapas({ doc: 'catacao', est: 'catacao', ger: null, edita: false }).mostra, false);
+  assert.strictEqual(ctx.drEtapas({ doc: 'normal', est: 'gerando', ger: { status: 'fila' }, edita: false }).mostra, true);
 });
 
 test('estado do painel: um por vez; quem não edita só consulta (Foco 4)', () => {

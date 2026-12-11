@@ -130,7 +130,7 @@ function DM_info(){
 // ── substituições (a área da fazenda chama estes nomes; aqui não há banco) ──
 async function drCarregarFazenda(){
   DR.geo=DM_geo();DR.info=DM_info();
-  if(ESTADO==='montando')DR.sel=new Map([[3,'sistema'],[6,'sistema'],[10,'shape']]);
+  if(ESTADO==='montando'&&podeEditar())DR.sel=new Map([[3,'sistema'],[6,'sistema'],[10,'shape']]);
   const ass=drAssinaturaObst(DR.info.obst);
   if(ass!==DR.obstAss){DR.obstAss=ass;DR.obstGeo=null;}
   drRedesenhar();

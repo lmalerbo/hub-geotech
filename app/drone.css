@@ -162,6 +162,8 @@
 .dr-etapa.feito b{background:#2f7a3e;border-color:#2f7a3e;color:#fff}
 .dr-etapa.agora{color:var(--drones);font-weight:600}
 .dr-etapa.agora b{background:var(--drones);border-color:var(--drones);color:#fff}
+.dr-etapa.erro{color:#b02a2a;font-weight:600}
+.dr-etapa.erro b{background:#b02a2a;border-color:#b02a2a;color:#fff}
 .dr-trilho-e{flex:0 0 48px;height:2px;background:#dde1f0;margin:0 10px}
 .dr-trilho-e.on{background:var(--drones)}
 .dr-etapas-ctx{margin-left:auto;color:#6b6875;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

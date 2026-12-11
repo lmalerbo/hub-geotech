@@ -321,20 +321,18 @@ function drTempoParar(){clearInterval(DR.tempo);DR.tempo=null;}
 
 
 // ── cabeçalho, etapas, menu ⋯ e gaveta de revisões (S4.3) ──
-const DR_ETAPAS=['Montar revisão','Gerar prévia','Conferir','Publicado'];
 function drEtapasEstado(){
-  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()});
-  return{sol,est,ativa:drEtapaAtiva(sol,ger),mostra:DR.doc==='normal'||['gerando','previa','publicando'].includes(est)};
+  const {sol,ger}=drAtual(),est=drEstadoPainel({doc:DR.doc,sol,ger,edita:true,env:drEnvioCatacao()});
+  return{sol,est,...drEtapas({doc:DR.doc,est,ger,edita:!!podeEditar('drone')})};
 }
 function drEtapasHtml(){
-  const {sol,est,ativa}=drEtapasEstado();
-  const passos=DR_ETAPAS.map((t,k)=>{
-    const nome=k===1&&est==='gerando'?'Gerando prévia':k===3&&est==='publicando'?'Publicando':t;
-    const ocupado=k===ativa&&(est==='gerando'||est==='publicando');
-    const marca=k<ativa?'<span aria-hidden="true" class="ico">check</span>':ocupado?'<span aria-hidden="true" class="ico dr-gira">progress_activity</span>':k+1;
-    const cls=k<ativa?'feito':k===ativa?'agora':'';
+  const {sol,ativa,erro,ocupado,titulos}=drEtapasEstado();
+  const passos=titulos.map((nome,k)=>{
+    const falhou=erro&&k===ativa,gira=ocupado&&k===ativa;
+    const marca=k<ativa?'<span aria-hidden="true" class="ico">check</span>':falhou?'<span aria-hidden="true" class="ico">close</span>':gira?'<span aria-hidden="true" class="ico dr-gira">progress_activity</span>':k+1;
+    const cls=k<ativa?'feito':falhou?'erro':k===ativa?'agora':'';
     return(k?`<i class="dr-trilho-e${k<=ativa?' on':''}" aria-hidden="true"></i>`:'')
-      +`<span class="dr-etapa ${cls}" data-etapa="${k}"${k===ativa?' aria-current="step"':''}><b>${marca}</b>${nome}</span>`;
+      +`<span class="dr-etapa ${cls}" data-etapa="${k}"${k===ativa?' aria-current="step"':''}><b>${marca}</b>${esc(nome)}</span>`;
   }).join('');
   const card=(DR.painel?.solicitacoes||[]).find(c=>sol&&c.id===sol.id);
   return`<div class="dr-etapas-l">${passos}</div><span class="dr-etapas-ctx">${esc(drContextoSol(card))}</span>`;

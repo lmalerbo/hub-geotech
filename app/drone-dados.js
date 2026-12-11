@@ -192,10 +192,22 @@ function drTalhoesGerando(ger){
 
 // ── área da fazenda (S4) ──
 const drPublicando=ger=>!!(ger&&ger.publicar_pedido_em&&!ger.publicacao_erro);
-function drEtapaAtiva(sol,ger){
-  if(!ger)return 0;
-  if(ger.status==='pronta')return drPublicando(ger)?3:2;
-  return 1;                                            // fila, processando ou erro
+// Trilha de 4 passos, igual nos dois documentos. est = estado do processo (drEstadoPainel com edita:true);
+// edita diz só se quem olha pode editar (quem só lê vê a trilha apenas com algo em andamento).
+function drEtapas({doc,est,ger,edita}){
+  const titulos=[doc==='catacao'?'Enviar infestação':'Montar revisão','Gerar prévia','Conferir','Publicado'];
+  const falhaPub=est==='previa'&&!!(ger&&ger.publicacao_erro);
+  const erro=est==='erro'||falhaPub;
+  let ativa=0;
+  if(['lendo','gerando','erro'].includes(est))ativa=1;
+  else if(est==='publicando'||falhaPub)ativa=3;
+  else if(est==='previa')ativa=2;
+  if(est==='erro')titulos[1]='Falhou ao gerar';
+  else if(est==='lendo')titulos[1]='Lendo arquivos';
+  else if(est==='gerando')titulos[1]='Gerando prévia';
+  else if(est==='publicando')titulos[3]='Publicando';
+  if(falhaPub)titulos[3]='Falhou ao publicar';
+  return{mostra:!!edita||!['montando','catacao'].includes(est),ativa,erro,ocupado:['lendo','gerando','publicando'].includes(est),titulos};
 }
 // env = último envio de infestação da solicitação (catação em um passo): enquanto é lido, o painel fica em 'lendo'.
 function drEstadoPainel({doc,sol,ger,edita,env,agora}){
