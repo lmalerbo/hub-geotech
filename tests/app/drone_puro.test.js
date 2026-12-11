@@ -712,6 +712,13 @@ test('painel da prévia da catação: origem, substituída, enviar novo levantam
   assert.ok(!n.includes('Manchas') && !n.includes('Enviar novo levantamento'));
 });
 
+test('painel da prévia da catação: envio travado há mais de 2 h não bloqueia o Publicar', () => {
+  const ger = { id: 9, solicitacao_id: 2, status: 'pronta', alertas: [], resumo: { aplicacao_ha: 20 } };
+  montarDR({ sols: [solCat], ger: [ger], envios: [envInf('fila', 180)] });
+  const r = ctx.drPainel_previa().rodape;
+  assert.ok(/drPublicar\(9\)/.test(r) && !/class="dr-btn"[^>]*disabled/.test(r));
+});
+
 test('painel de consulta conhece o estado lendo', () => {
   montarDR({ sols: [solCat], envios: [envInf('fila', 5)] });
   assert.ok(ctx.drPainel_consulta().corpo.includes('Lendo os arquivos'));

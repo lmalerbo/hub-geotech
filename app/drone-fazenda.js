@@ -572,7 +572,7 @@ function drPainel_previa(){
   const {ger}=drAtual(),doc=DR.doc,x=DR.geo[doc],
     ind=drIndicadoresPrevia(ger.resumo,{area_ha:x?.area_ha,cobertura_pct:DR.geo.cobertura_pct},doc),
     dA=ind.deltaArea,al=ger.alertas||[];
-  const cat=doc==='catacao',orig=DR.info.origem,pend=cat&&drEnvioPendente(drEnvioCatacao());
+  const cat=doc==='catacao',orig=DR.info.origem,pend=cat&&drEnvioPendente(drEnvioCatacao(),new Date());
   const origem=cat&&orig&&(orig.gerId==null||orig.gerId===ger.id)?drOrigemPrevia(orig.inf,orig.substituida).map(([a,b])=>drLinhaResumo(a,b)).join(''):'';
   const areaDelta=dA==null?(x?'':'<em>primeira revisão</em>')
     :`<em class="${dA>=0?'up':'dn'}">${dA>=0?'+ ':'− '}${fmtNum(Math.abs(dA))} ha</em>`;
