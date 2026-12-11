@@ -136,13 +136,17 @@ function drRotuloShape(envio){
 // Envios vêm do mais novo para o mais antigo: o primeiro do tipo é o que vale.
 // O cliente do Supabase devolve {data:null,error} em vez de lançar: sem isto, uma queda vira "lista vazia".
 function drSemErro(r){if(r&&r.error)throw new Error(r.error.message||'Falha ao ler o banco.');return r;}
-function drUltimoEnvio(envios,tipo){return (envios||[]).find(e=>e.tipo===tipo)||null;}
+// solId (opcional): só envios daquela solicitação; null = sem solicitação aberta, então nenhum envio vale.
+function drUltimoEnvio(envios,tipo,solId){return (envios||[]).find(e=>e.tipo===tipo&&(solId===undefined||e.solicitacao_id===solId))||null;}
 // Envio em fila/processando há mais de 2 h: o agente provavelmente está fora. Não segura mais a janela.
 const DR_ENVIO_TRAVA_H=2;
 function drEnvioTravado(e,agora){
   if(!e||!['fila','processando'].includes(e.status)||!e.enviado_em)return false;
   return new Date(agora)-new Date(e.enviado_em)>DR_ENVIO_TRAVA_H*36e5;
 }
+
+// Envio ainda andando (fila/processando) e não travado: é o que mostra "lendo os arquivos" e segura a geração manual.
+function drEnvioPendente(e,agora){return !!e&&['fila','processando'].includes(e.status)&&!drEnvioTravado(e,agora);}
 
 // Muda quando alguma classe ganha versão nova: aí o desenho guardado (DR.obstGeo) não vale mais.
 function drAssinaturaObst(obst){return (obst||[]).map(o=>o.classe_m+':'+o.versao).sort().join('|');}
@@ -189,15 +193,49 @@ function drEtapaAtiva(sol,ger){
   if(ger.status==='pronta')return drPublicando(ger)?3:2;
   return 1;                                            // fila, processando ou erro
 }
-function drEstadoPainel({doc,sol,ger,edita}){
+// env = último envio de infestação da solicitação (catação em um passo): enquanto é lido, o painel fica em 'lendo'.
+function drEstadoPainel({doc,sol,ger,edita,env,agora}){
   if(!edita)return'consulta';
+  if(drPublicando(ger))return'publicando';
+  if(doc==='catacao'&&drEnvioPendente(env,agora||new Date()))return'lendo';
   if(ger){
-    if(drPublicando(ger))return'publicando';
     if(ger.status==='fila'||ger.status==='processando')return'gerando';
     if(ger.status==='erro')return'erro';
     if(ger.status==='pronta')return'previa';
   }
   return doc==='catacao'?'catacao':'montando';
+}
+// ── catação em um passo: regras da tela ──
+const DR_AGENTE_PARADO_MIN=10;
+// 1 lendo os arquivos, 2 gerando, 3 pronta (a leitura em andamento vale primeiro: a prévia velha ainda aparece enquanto isso).
+function drPassosCatacao({env,ger,agora}){
+  const titulos=['Lendo os arquivos','Gerando a prévia','Pronta para conferir'];
+  if(drEnvioPendente(env,agora||new Date()))return{atual:1,titulos};
+  if(ger&&ger.status==='pronta')return{atual:3,titulos};
+  if(ger&&['fila','processando'].includes(ger.status))return{atual:2,titulos};
+  return{atual:1,titulos};
+}
+function drPodeGerarManual(sol,env,agora){return drPodeGerarCatacao(sol)&&!drEnvioPendente(env,agora||new Date());}
+// Hora (HH:MM) do último sinal do agente se ele está calado há mais de 10 min; senão null.
+function drAgenteParado(ultimoCicloIso,agora){
+  if(!ultimoCicloIso)return null;
+  const t=new Date(ultimoCicloIso).getTime();
+  if(isNaN(t))return null;
+  if(new Date(agora||new Date())-t<DR_AGENTE_PARADO_MIN*6e4)return null;
+  return drHora(ultimoCicloIso);
+}
+// Texto do aviso antes de enviar arquivos novos por cima de uma prévia (null: não há o que avisar).
+function drConfirmacaoSubstituir(ger,rev){
+  if(!ger||drPublicando(ger))return null;
+  const fim=' Ela será descartada quando os arquivos novos forem lidos. Se os arquivos derem erro, ela continua.';
+  if(ger.status==='pronta')return`Existe uma prévia esperando conferência (Rev${rev}).`+fim;
+  if(ger.status==='fila'||ger.status==='processando')return`Existe uma prévia sendo gerada (Rev${rev}).`+fim;
+  return null;
+}
+function drOrigemPrevia(inf,substituida){
+  const l=[['Arquivos',inf.arquivo_origem],['Enviado em',drQuando(inf.enviado_em)],['Manchas',String(inf.n_feicoes)]];
+  if(substituida)l.push(['Substituiu','a prévia de '+drQuando(substituida.concluido_em)]);
+  return l;
 }
 function drDataCurta(iso){return new Date(iso).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit'});}
 function drChipObstaculos(obst,envios,hoje,meses=24){

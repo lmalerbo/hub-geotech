@@ -518,3 +518,95 @@ test('na conferência o mapa pinta a prévia e deixa a vigente só como contorno
   assert.strictEqual(JSON.stringify(c.apl.features), JSON.stringify([]));
   assert.strictEqual(JSON.stringify(c.vig.features), JSON.stringify([vig]));
 });
+
+// ── Catação em um passo: regras da tela ──
+const AGORA = new Date('2026-12-10T15:00:00Z');
+const minAtras = m => new Date(AGORA - m * 6e4).toISOString();
+const envC = (status, min, extra = {}) => ({ tipo: 'infestacao', status, enviado_em: minAtras(min), ...extra });
+
+test('último envio com solicitação ignora envio de outra solicitação e de outro tipo', () => {
+  const envios = [
+    { id: 4, tipo: 'obstaculos', status: 'ok', solicitacao_id: 7 },
+    { id: 3, tipo: 'infestacao', status: 'ok', solicitacao_id: 8 },
+    { id: 2, tipo: 'infestacao', status: 'erro', solicitacao_id: 7 },
+  ];
+  assert.strictEqual(ctx.drUltimoEnvio(envios, 'infestacao', 7).id, 2);
+  assert.strictEqual(ctx.drUltimoEnvio(envios, 'infestacao', 8).id, 3);
+  assert.strictEqual(ctx.drUltimoEnvio(envios, 'infestacao').id, 3);           // sem solId: como antes
+  assert.strictEqual(ctx.drUltimoEnvio(envios, 'infestacao', null), null);     // sem solicitação aberta: nada
+  assert.strictEqual(ctx.drUltimoEnvio(envios, 'infestacao', 99), null);
+});
+
+test('envio pendente: fila/processando recente; travado, ok e erro não contam', () => {
+  assert.strictEqual(ctx.drEnvioPendente(envC('fila', 5), AGORA), true);
+  assert.strictEqual(ctx.drEnvioPendente(envC('processando', 5), AGORA), true);
+  assert.strictEqual(ctx.drEnvioPendente(envC('fila', 180), AGORA), false);
+  assert.strictEqual(ctx.drEnvioPendente(envC('ok', 5), AGORA), false);
+  assert.strictEqual(ctx.drEnvioPendente(envC('erro', 5), AGORA), false);
+  assert.strictEqual(ctx.drEnvioPendente(null, AGORA), false);
+});
+
+test('estado do painel com envio de infestação: lendo, publicando, previa, montando', () => {
+  const sol = { status: 'solicitado' };
+  const E = (doc, ger, env) => ctx.drEstadoPainel({ doc, sol, ger, edita: true, env, agora: AGORA });
+  assert.strictEqual(E('catacao', { status: 'pronta' }, envC('fila', 5)), 'lendo');
+  assert.strictEqual(E('catacao', { status: 'erro' }, envC('processando', 5)), 'lendo');
+  assert.strictEqual(E('catacao', null, envC('fila', 5)), 'lendo');
+  assert.strictEqual(E('catacao', { status: 'pronta', publicar_pedido_em: 'x' }, envC('fila', 5)), 'publicando');
+  assert.strictEqual(E('catacao', { status: 'pronta' }, envC('erro', 5)), 'previa');
+  assert.strictEqual(E('catacao', { status: 'pronta' }, envC('fila', 180)), 'previa');   // travado não segura
+  assert.strictEqual(E('catacao', { status: 'pronta' }, undefined), 'previa');
+  assert.strictEqual(E('normal', null, envC('fila', 5)), 'montando');
+  assert.strictEqual(ctx.drEstadoPainel({ doc: 'catacao', sol, ger: null, edita: false, env: envC('fila', 5), agora: AGORA }), 'consulta');
+});
+
+test('passos da catação: lendo, gerando, pronta', () => {
+  const p = ctx.drPassosCatacao({ env: envC('fila', 5), ger: null, agora: AGORA });
+  assert.strictEqual(p.atual, 1);
+  assert.strictEqual(JSON.stringify([...p.titulos]), JSON.stringify(['Lendo os arquivos', 'Gerando a prévia', 'Pronta para conferir']));
+  assert.strictEqual(ctx.drPassosCatacao({ env: envC('ok', 5), ger: { status: 'fila' }, agora: AGORA }).atual, 2);
+  assert.strictEqual(ctx.drPassosCatacao({ env: envC('ok', 5), ger: { status: 'processando' }, agora: AGORA }).atual, 2);
+  assert.strictEqual(ctx.drPassosCatacao({ env: envC('ok', 5), ger: { status: 'pronta' }, agora: AGORA }).atual, 3);
+  assert.strictEqual(ctx.drPassosCatacao({ env: envC('fila', 5), ger: { status: 'pronta' }, agora: AGORA }).atual, 1);   // leitura vale primeiro
+});
+
+test('geração manual some enquanto há envio pendente', () => {
+  const sol = { status: 'solicitado' };
+  assert.strictEqual(ctx.drPodeGerarManual(sol, null, AGORA), true);
+  assert.strictEqual(ctx.drPodeGerarManual(sol, envC('ok', 5), AGORA), true);
+  assert.strictEqual(ctx.drPodeGerarManual(sol, envC('fila', 5), AGORA), false);
+  assert.strictEqual(ctx.drPodeGerarManual(sol, envC('fila', 180), AGORA), true);
+  assert.strictEqual(ctx.drPodeGerarManual({ status: 'aguardando_infestacao' }, null, AGORA), false);
+});
+
+test('agente parado: só depois de 10 min sem sinal', () => {
+  assert.strictEqual(ctx.drAgenteParado('', AGORA), null);
+  assert.strictEqual(ctx.drAgenteParado(null, AGORA), null);
+  assert.strictEqual(ctx.drAgenteParado('lixo', AGORA), null);
+  assert.strictEqual(ctx.drAgenteParado(minAtras(5), AGORA), null);
+  assert.match(ctx.drAgenteParado(minAtras(25), AGORA), /^\d{2}:\d{2}$/);
+});
+
+test('confirmação ao substituir a prévia', () => {
+  const pronta = ctx.drConfirmacaoSubstituir({ status: 'pronta' }, 4);
+  assert.strictEqual(pronta, 'Existe uma prévia esperando conferência (Rev4). Ela será descartada quando os arquivos novos forem lidos. Se os arquivos derem erro, ela continua.');
+  const gerando = ctx.drConfirmacaoSubstituir({ status: 'fila' }, 4);
+  assert.strictEqual(gerando, 'Existe uma prévia sendo gerada (Rev4). Ela será descartada quando os arquivos novos forem lidos. Se os arquivos derem erro, ela continua.');
+  assert.match(ctx.drConfirmacaoSubstituir({ status: 'processando' }, 2), /sendo gerada/);
+  assert.strictEqual(ctx.drConfirmacaoSubstituir(null, 4), null);
+  assert.strictEqual(ctx.drConfirmacaoSubstituir({ status: 'erro' }, 4), null);
+  assert.strictEqual(ctx.drConfirmacaoSubstituir({ status: 'pronta', publicar_pedido_em: 'x' }, 4), null);
+});
+
+test('origem da prévia: arquivos, envio, manchas e o que ela substituiu', () => {
+  const inf = { arquivo_origem: 'inf.zip', enviado_em: '2026-12-10T12:00:00Z', n_feicoes: 12 };
+  const sem = ctx.drOrigemPrevia(inf, null).map(l => [...l]);
+  assert.strictEqual(sem.length, 3);
+  assert.strictEqual(JSON.stringify(sem.map(l => l[0])), JSON.stringify(['Arquivos', 'Enviado em', 'Manchas']));
+  assert.strictEqual(sem[0][1], 'inf.zip');
+  assert.strictEqual(sem[2][1], '12');
+  const com = ctx.drOrigemPrevia(inf, { concluido_em: '2026-12-09T12:00:00Z' }).map(l => [...l]);
+  assert.strictEqual(com.length, 4);
+  assert.strictEqual(com[3][0], 'Substituiu');
+  assert.ok(com[3][1].startsWith('a prévia de '));
+});
