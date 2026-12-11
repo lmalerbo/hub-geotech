@@ -64,7 +64,14 @@ def processar_um_envio(banco) -> bool:
     _log(f"envio {e['id']} ({e['tipo']}, fazenda {e['cod_faz']})")
     try:
         _log('  ' + processar_envio(e, banco, PASTA_TRABALHO))
-        banco.concluir_envio(e['id'], 'ok')
+        aviso = None
+        if e['tipo'] == 'infestacao' and e.get('gerar_ao_terminar'):
+            try:
+                _log(f"  prévia pedida (geração {banco.encadear_geracao(e['id'])})")
+            except Exception as erro:   # arquivos já lidos: o envio fica ok, com o motivo
+                aviso = f'Arquivos lidos, mas a prévia não foi pedida: {erro}'
+                _log(f'  {aviso}')
+        banco.concluir_envio(e['id'], 'ok', aviso)
     except ErroGeracao as erro:
         banco.concluir_envio(e['id'], 'erro', str(erro))
         _log(f'  erro: {erro}')

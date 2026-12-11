@@ -24,3 +24,97 @@ def test_apaga_previas_descartadas_e_vencidas():
     assert b.apagados == ['geracao-1/1.zip', 'geracao-1/1.pdf', 'geracao-2/2.zip', 'geracao-2/2.pdf']
     # a pronta vencida (30 dias) não pode mais ser publicada: vira descartada
     assert b.limpos == [(1, False), (2, True)]
+
+
+# ── encadeamento: o agente pede a prévia ao terminar de ler a infestação ──────
+import pytest
+
+from drone import agente
+from drone.banco import DroneBanco
+from drone.erros import ErroGeracao
+
+
+class _BancoEnvio:
+    def __init__(self, envio, falha_encadear=None):
+        self.envio, self.falha_encadear, self.chamadas = envio, falha_encadear, []
+
+    def pegar_envio(self):
+        return self.envio
+
+    def encadear_geracao(self, envio_id):
+        self.chamadas.append(('encadear', envio_id))
+        if self.falha_encadear:
+            raise self.falha_encadear
+        return 99
+
+    def concluir_envio(self, id_, status, erro=None):
+        self.chamadas.append(('concluir', id_, status, erro))
+
+
+def _envio(tipo='infestacao', gerar=True):
+    return {'id': 7, 'tipo': tipo, 'cod_faz': 3, 'gerar_ao_terminar': gerar}
+
+
+def _lendo_ok(monkeypatch):
+    monkeypatch.setattr('drone.agente.processar_envio', lambda e, b, p: 'lido')
+
+
+def test_envio_com_marca_encadeia_antes_de_concluir(monkeypatch):
+    _lendo_ok(monkeypatch)
+    b = _BancoEnvio(_envio())
+    assert agente.processar_um_envio(b) is True
+    assert b.chamadas == [('encadear', 7), ('concluir', 7, 'ok', None)]
+
+
+def test_envio_sem_marca_nao_encadeia(monkeypatch):
+    _lendo_ok(monkeypatch)
+    b = _BancoEnvio(_envio(gerar=False))
+    agente.processar_um_envio(b)
+    assert b.chamadas == [('concluir', 7, 'ok', None)]
+
+
+def test_envio_de_obstaculos_nao_encadeia(monkeypatch):
+    _lendo_ok(monkeypatch)
+    b = _BancoEnvio(_envio(tipo='obstaculos', gerar=True))
+    agente.processar_um_envio(b)
+    assert b.chamadas == [('concluir', 7, 'ok', None)]
+
+
+def test_encadeamento_falho_conclui_ok_com_motivo(monkeypatch):
+    _lendo_ok(monkeypatch)
+    b = _BancoEnvio(_envio(), falha_encadear=ErroGeracao('A prévia aberta está sendo publicada.'))
+    agente.processar_um_envio(b)
+    assert b.chamadas == [
+        ('encadear', 7),
+        ('concluir', 7, 'ok',
+         'Arquivos lidos, mas a prévia não foi pedida: A prévia aberta está sendo publicada.')]
+
+
+def test_envio_com_erro_nao_encadeia(monkeypatch):
+    def lendo(e, b, p):
+        raise ErroGeracao('x.shp não tem nenhuma feição.')
+    monkeypatch.setattr('drone.agente.processar_envio', lendo)
+    b = _BancoEnvio(_envio())
+    agente.processar_um_envio(b)
+    assert b.chamadas == [('concluir', 7, 'erro', 'x.shp não tem nenhuma feição.')]
+
+
+class _BancoRpcFalha(DroneBanco):
+    def __init__(self, erro):   # sem .env nem rede
+        self.erro = erro
+
+    def rpc(self, funcao, parametros=None):
+        raise self.erro
+
+
+def test_encadear_geracao_extrai_mensagem_do_banco():
+    b = _BancoRpcFalha(RuntimeError(
+        'drone_encadear_geracao: HTTP 400 {"code":"P0001","message":"Uma prévia está sendo gerada agora."}'))
+    with pytest.raises(ErroGeracao, match='Uma prévia está sendo gerada agora.'):
+        b.encadear_geracao(7)
+
+
+def test_encadear_geracao_usa_texto_bruto_se_nao_for_json():
+    b = _BancoRpcFalha(RuntimeError('drone_encadear_geracao: timeout'))
+    with pytest.raises(ErroGeracao, match='timeout'):
+        b.encadear_geracao(7)
