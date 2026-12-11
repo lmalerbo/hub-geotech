@@ -776,12 +776,16 @@ async function drDescartar(id){
 async function drCorrigirErro(){
   drLimparErro();
   const {ger}=drAtual();if(!ger)return;
-  const volta=drSelecaoDoEscopo(ger.escopo),alvo=drTalhoesDoErro(ger.erro),btn=drBotao();
+  const volta=drSelecaoDoEscopo(ger.escopo),alvo=drTalhoesDoErro(ger.erro),btn=drBotao(),cod=DR.cod,doc=DR.doc;
+  const mudou=()=>DR.cod!==cod||DR.doc!==doc;   // trocou de fazenda ou de documento durante a espera: a tentativa antiga não vale mais
   const fim=Mo.ocupado(btn);
   try{
     await drRpc('drone_descartar',{p_geracao_id:ger.id});
     fim(true);
-    await drCarregarFazenda();drCarregarPainel();
+    if(mudou())return;
+    await drCarregarFazenda();
+    if(mudou())return;
+    drCarregarPainel();
     DR.sel=volta.sel;DR.rem=volta.rem;DR.ajusteId=volta.ajusteId;DR.foraMarcado=true;   // a seleção voltou como estava: não remarca os fora da Base
     DR.notaCorrecao=drNotaCorrecao(alvo);
     drDestacarTalhoes(alvo,{enquadrar:true});drPainelLateral();

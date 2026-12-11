@@ -968,3 +968,19 @@ test('corrigir erro de geração antiga (sem escopo): não quebra e volta com a 
   assert.strictEqual(r.D.ajusteId, null);
   assert.deepStrictEqual([...r.D.destaque], [3, 10]);
 });
+
+for (const [onde, campo, valor] of [['no descarte', 'cod', 99999], ['na recarga', 'cod', 99999], ['no descarte', 'doc', 'catacao'], ['na recarga', 'doc', 'catacao']]) {
+  test(`corrigir erro: se a fazenda ou o documento mudar ${onde} (${campo}), nada da tentativa antiga é aplicado`, async () => {
+    const r = prepararCorrecao();
+    const muda = () => { r.D[campo] = valor; r.D.sel = new Map(); r.D.rem = new Set(); r.D.ajusteId = null; r.D.notaCorrecao = null; r.D.destaque = new Set(); };
+    if (onde === 'no descarte') ctx.drRpc = async () => { muda(); return null; };
+    else ctx.drCarregarFazenda = async () => { muda(); };
+    await ctx.drCorrigirErro();
+    assert.strictEqual(r.D.sel.size + r.D.rem.size, 0);
+    assert.strictEqual(r.D.ajusteId, null);
+    assert.strictEqual(r.D.notaCorrecao, null);
+    assert.strictEqual(r.D.destaque.size, 0);
+    assert.deepStrictEqual(r.fases, []);
+    r.D[campo] = campo === 'cod' ? 10372 : 'normal';
+  });
+}
