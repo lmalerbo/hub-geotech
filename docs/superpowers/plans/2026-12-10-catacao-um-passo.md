@@ -13,6 +13,7 @@
 ## Global Constraints
 
 - Worktree `~/Documents/GitHub/hub-geotech-fix-corte`, branch `feat/catacao-um-passo`. Branch principal: `main`.
+- Neste PC, `python` é o atalho da Microsoft Store e não roda. Use `py` (`py -m pytest ...`).
 - Migration nova: `supabase/migrations/20261210110000_drone_catacao_um_passo.sql`, com volta em `supabase/migrations/volta/20261210110000_drone_catacao_um_passo_volta.sql`.
 - Nada de escrita em produção (migration, push, upload de teste) sem autorização explícita do Leo. Leitura do banco de produção é livre, pelo pooler, senha só via `PGPASSWORD` carregada do `hub-geotech-supabase.env`, sem acento passando pelo shell.
 - `p_gerar` tem `default false`: o front e o agente atuais continuam funcionando enquanto a publicação acontece.
@@ -89,7 +90,7 @@ def test_encadear_so_para_service_role(banco_drone): ...
     # como_editor -> ('ERRO', ...) de permissão
 ```
 
-- [ ] **Step 3: Rodar e ver falhar.** `python -m pytest tests/drone/test_catacao_sql.py -v` → FAIL (colunas/funções inexistentes).
+- [ ] **Step 3: Rodar e ver falhar.** `py -m pytest tests/drone/test_catacao_sql.py -v` → FAIL (colunas/funções inexistentes).
 
 - [ ] **Step 4: Migration.** Em `20261210110000_drone_catacao_um_passo.sql`, dentro de `begin; … commit;` e terminando com `notify pgrst, 'reload schema';`:
   - as duas colunas (`add column if not exists`);
@@ -97,7 +98,7 @@ def test_encadear_so_para_service_role(banco_drone): ...
   - `hub.drone_encadear_geracao`, `security definer`, `set search_path = hub`, seguindo a ordem do spec (§ Banco, itens 1 a 6): lê o envio `for update`; valida tipo, marca e infestação; idempotência por `infestacao_id`; solicitação aberta; `pg_advisory_xact_lock(hashtext('drone_geracao_' || cod_faz || '_' || tipo))` (a mesma chave de `drone_pedir_geracao`); recusa se houver geração `processando` ou `pronta` com publicação em andamento (`publicar_pedido_em is not null and publicacao_erro is null`); descarta as `fila`/`pronta` restantes guardando o id da `pronta` descartada; insere a geração com `infestacao_id`, `pedido_por = enviado_por`, `substitui_geracao_id`; faz o mesmo `update` de solicitação de `drone_pedir_geracao` (`status = 'em_elaboracao'`, `iniciado_em = coalesce(...)`, `responsavel_id = coalesce(responsavel_id, enviado_por)`). Mensagens de recusa em português, começando por o que impede ("A prévia aberta está sendo publicada…", "Uma prévia está sendo gerada agora…").
   - `revoke all on function hub.drone_encadear_geracao(bigint) from public, anon, authenticated; grant execute … to service_role;`
 
-- [ ] **Step 5: Rodar e ver passar.** `python -m pytest tests/drone/test_catacao_sql.py -v` → PASS.
+- [ ] **Step 5: Rodar e ver passar.** `py -m pytest tests/drone/test_catacao_sql.py -v` → PASS.
 
 - [ ] **Step 6: Commit.** `git add supabase/migrations/20261210110000_drone_catacao_um_passo.sql tests/drone/test_catacao_sql.py tests/fluxo/stub_postgis.sql` e `git commit -m "feat(drone): envio de infestação encadeia a prévia no banco"`.
 
@@ -127,11 +128,11 @@ def test_volta_desfaz_tudo(banco_drone_descartavel): ...
     # drone_registrar_envio volta a ter 5 parâmetros e funciona
 ```
 
-- [ ] **Step 2: Rodar e ver falhar.** `python -m pytest tests/drone/test_catacao_sql.py -k "pedir or publicar or volta" -v` → FAIL.
+- [ ] **Step 2: Rodar e ver falhar.** `py -m pytest tests/drone/test_catacao_sql.py -k "pedir or publicar or volta" -v` → FAIL.
 
 - [ ] **Step 3: Implementar.** Na mesma migration, `create or replace` de `hub.drone_pedir_geracao(bigint, jsonb)` (corpo atual em `20261008090000_drone_parte2.sql:257`) e de `hub.drone_publicar_pedido(bigint, text)` (mesmo arquivo, `:317`), cada uma com a checagem nova logo depois de achar a solicitação. Mensagens: `'Os arquivos de infestação ainda estão sendo lidos. Espere a leitura terminar.'` em ambas. A volta recria os corpos antigos das três funções (copiados dos arquivos de origem), recria `drone_registrar_envio` com 5 parâmetros e os grants, dá `drop function hub.drone_encadear_geracao(bigint)` e `drop column` das duas colunas, com cabeçalho dizendo para voltar antes o `app/` e o agente. Fixture `banco_drone_descartavel` (banco novo por teste) na mesma linha da Tarefa 1.
 
-- [ ] **Step 4: Rodar e ver passar.** `python -m pytest tests/drone/test_catacao_sql.py -v` → PASS (todos).
+- [ ] **Step 4: Rodar e ver passar.** `py -m pytest tests/drone/test_catacao_sql.py -v` → PASS (todos).
 
 - [ ] **Step 5: Commit.** `git commit -m "feat(drone): trava gerar e publicar enquanto a infestação é lida; volta da migration"`.
 
@@ -165,11 +166,11 @@ def test_encadear_geracao_extrai_mensagem_do_banco():
     # -> pytest.raises(ErroGeracao, match='Uma prévia está sendo gerada agora.')
 ```
 
-- [ ] **Step 2: Rodar e ver falhar.** `python -m pytest tests/drone/test_agente.py -v` → FAIL.
+- [ ] **Step 2: Rodar e ver falhar.** `py -m pytest tests/drone/test_agente.py -v` → FAIL.
 
 - [ ] **Step 3: Implementar.** `encadear_geracao` em `banco.py`. Em `processar_um_envio`, depois do `_log` do resultado de `processar_envio` e antes de `concluir_envio`: se `e['tipo'] == 'infestacao' and e.get('gerar_ao_terminar')`, chama `banco.encadear_geracao(e['id'])` e loga `prévia pedida (geração N)`; qualquer exceção do encadeamento vira o texto `Arquivos lidos, mas a prévia não foi pedida: <motivo>`, logado e passado como `erro` do `concluir_envio(e['id'], 'ok', erro)`. Os ramos de erro da leitura não mudam.
 
-- [ ] **Step 4: Rodar e ver passar.** `python -m pytest tests/drone -v` → PASS (a suíte inteira do Drone).
+- [ ] **Step 4: Rodar e ver passar.** `py -m pytest tests/drone -v` → PASS (a suíte inteira do Drone).
 
 - [ ] **Step 5: Commit.** `git commit -m "feat(drone): agente pede a prévia ao terminar de ler a infestação"`.
 
@@ -246,7 +247,7 @@ def test_encadear_geracao_extrai_mensagem_do_banco():
 
 **Files:** nenhum de código; atualizar `docs/superpowers/specs/2026-12-10-catacao-um-passo-design.md` só se algo mudou na implementação.
 
-- [ ] **Step 1:** Rodar tudo: `python -m pytest tests/drone -v` e `node --test tests/app/drone_puro.test.js` → PASS. Pedir revisão do branch (`superpowers:requesting-code-review`).
+- [ ] **Step 1:** Rodar tudo: `py -m pytest tests/drone -v` e `node --test tests/app/drone_puro.test.js` → PASS. Pedir revisão do branch (`superpowers:requesting-code-review`).
 - [ ] **Step 2 (Leo autoriza):** aplicar a migration no banco de produção. Conferir por leitura: `select gerar_ao_terminar from hub.drone_envios limit 1` e `select to_regprocedure('hub.drone_encadear_geracao(bigint)')` não nulos.
 - [ ] **Step 3 (Leo autoriza):** merge em `main` (antes, `git pull --rebase` no `main` local, que tem o commit 18298bb não publicado) e push. No servidor Geo: `git pull` e reiniciar o `drone_agente.cmd`; conferir no log `agente do Drone iniciado` e o `intervalo_s` real do `config.json` (se passar de ~3 min, ajustar `DR_AGENTE_PARADO_MIN`).
 - [ ] **Step 4 (Leo testa):** numa fazenda real, soltar um levantamento com prévia aberta: ver "Lendo os arquivos" → "Gerando a prévia" → prévia com a origem e "Substituiu a prévia de …". Conferir no banco que a geração nova tem `infestacao_id` do envio.
