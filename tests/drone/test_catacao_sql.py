@@ -1,0 +1,247 @@
+"""Catação em um passo, parte do banco (spec 2026-12-10-catacao-um-passo-design.md, seção Banco):
+marca `gerar_ao_terminar` no envio e `hub.drone_encadear_geracao`, que o agente chama depois de ler a
+infestação. Roda num Postgres temporário com a cadeia inteira de migrações (stub de PostGIS)."""
+import itertools
+import shutil
+import uuid
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from tests.fluxo.hublocal import aplicar, banco, migracoes
+
+RAIZ = Path(__file__).resolve().parents[2]
+_cod = itertools.count(41001)
+
+
+@pytest.fixture(scope='module')
+def banco_drone():
+    if not shutil.which('initdb'):
+        pytest.skip('Postgres local (initdb) não encontrado no PATH')
+    with banco(RAIZ) as con:
+        for m in migracoes(RAIZ):
+            aplicar(con, m)
+        yield con
+
+
+def _executar(con, papel, uid, sql, params):
+    with con.transaction():
+        if uid:
+            con.execute("select set_config('request.jwt.claim.sub', %s, true)", (str(uid),))
+        con.execute("select set_config('request.jwt.claim.role', %s, true)", (papel,))
+        con.execute(f'set local role {papel}')
+        try:
+            with con.transaction():
+                cur = con.execute(sql, params)
+                return cur.fetchall() if cur.description else None
+        except psycopg.Error as e:
+            return ('ERRO', e.diag.message_primary)
+
+
+def como_editor(con, uid, sql, params=()):
+    """Executa como 'authenticated' com auth.uid() = uid; devolve linhas ou ('ERRO', mensagem)."""
+    return _executar(con, 'authenticated', uid, sql, params)
+
+
+def como_servico(con, sql, params=()):
+    """Executa como 'service_role' (o agente); devolve linhas ou ('ERRO', mensagem)."""
+    return _executar(con, 'service_role', None, sql, params)
+
+
+def cenario(con):
+    """Fazenda, um editor do Drone e uma solicitação de catação aberta -> (cod, uid, sol_id)."""
+    cod, uid = next(_cod), uuid.uuid4()
+    con.execute('insert into hub.fazendas (cod_faz, nome) values (%s, %s)', (cod, 'FAZENDA CATACAO'))
+    con.execute('insert into auth.users (id, email) values (%s, %s)', (uid, f'{uid}@t.local'))
+    con.execute('insert into hub.usuarios (id, nome, papel) values (%s, %s, %s)', (uid, 'Editor Drone', 'editor'))
+    con.execute("insert into hub.usuario_modulos (usuario_id, modulo_id, nivel) values (%s, 'drone', 'editor')", (uid,))
+    sol = con.execute("insert into hub.drone_solicitacoes (cod_faz, tipo, origem, solicitante_id) "
+                      "values (%s, 'catacao', 'formulario', %s) returning id", (cod, uid)).fetchone()[0]
+    return cod, uid, sol
+
+
+def envio_lido(con, cod, sol, uid, gerar=True):
+    """Envio de infestação já lido (processando) com a infestação gravada -> (envio_id, infestacao_id)."""
+    env = con.execute("insert into hub.drone_envios (cod_faz, tipo, solicitacao_id, arquivos, status, enviado_por, "
+                      "gerar_ao_terminar) values (%s, 'infestacao', %s, %s, 'processando', %s, %s) returning id",
+                      (cod, sol, [f'{cod}/inf.shp'], uid, gerar)).fetchone()[0]
+    inf = con.execute("insert into hub.drone_infestacoes (cod_faz, solicitacao_id, arquivo_origem, n_feicoes, "
+                      "enviado_por, envio_id) values (%s, %s, 'inf.shp', 3, %s, %s) returning id",
+                      (cod, sol, uid, env)).fetchone()[0]
+    return env, inf
+
+
+def geracao(con, sol, status, **extra):
+    """Geração antiga já no banco (ex.: prévia pronta de um levantamento anterior) -> id."""
+    cols = ['solicitacao_id', 'status'] + list(extra)
+    return con.execute(f"insert into hub.drone_geracoes ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))}) "
+                       'returning id', [sol, status, *extra.values()]).fetchone()[0]
+
+
+def status_de(con, gid):
+    return con.execute('select status from hub.drone_geracoes where id = %s', (gid,)).fetchone()[0]
+
+
+def encadear(con, envio):
+    return como_servico(con, 'select hub.drone_encadear_geracao(%s)', (envio,))
+
+
+def abertas(con, sol):
+    return con.execute("select count(*) from hub.drone_geracoes where solicitacao_id = %s "
+                       "and status in ('fila', 'processando', 'pronta')", (sol,)).fetchone()[0]
+
+
+# ── drone_registrar_envio ─────────────────────────────────────────────────────
+
+def test_registrar_com_p_gerar_marca_o_envio(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    r = como_editor(con, uid, "select hub.drone_registrar_envio(%s, 'infestacao', null, %s, %s, p_gerar => true)",
+                    (cod, sol, [f'{cod}/a.shp']))
+    assert r[0] != 'ERRO', r
+    assert con.execute('select gerar_ao_terminar from hub.drone_envios where id = %s', (r[0][0],)).fetchone() == (True,)
+
+
+def test_registrar_sem_p_gerar_continua_valendo(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    r = como_editor(con, uid, "select hub.drone_registrar_envio(p_cod_faz => %s, p_tipo => 'infestacao', "
+                              "p_classe_m => null, p_solicitacao_id => %s, p_arquivos => %s)",
+                    (cod, sol, [f'{cod}/a.shp']))
+    assert r[0] != 'ERRO', r
+    assert con.execute('select gerar_ao_terminar from hub.drone_envios where id = %s', (r[0][0],)).fetchone() == (False,)
+
+
+# ── drone_encadear_geracao ────────────────────────────────────────────────────
+
+def test_encadear_cria_geracao_presa_ao_envio(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    env, inf = envio_lido(con, cod, sol, uid)
+    r = encadear(con, env)
+    assert r[0] != 'ERRO', r
+    g = con.execute('select infestacao_id, pedido_por, status, substitui_geracao_id from hub.drone_geracoes '
+                    'where id = %s', (r[0][0],)).fetchone()
+    assert g == (inf, uid, 'fila', None)
+    assert con.execute('select status, responsavel_id from hub.drone_solicitacoes where id = %s',
+                       (sol,)).fetchone() == ('em_elaboracao', uid)
+
+
+def test_encadear_descarta_previa_pronta_e_aponta_substituida(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    antiga = geracao(con, sol, 'pronta')
+    env, _ = envio_lido(con, cod, sol, uid)
+    r = encadear(con, env)
+    assert r[0] != 'ERRO', r
+    assert status_de(con, antiga) == 'descartada'
+    assert con.execute('select substitui_geracao_id from hub.drone_geracoes where id = %s',
+                       (r[0][0],)).fetchone() == (antiga,)
+
+
+def test_encadear_descarta_previa_em_fila_sem_apontar(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    antiga = geracao(con, sol, 'fila')
+    env, _ = envio_lido(con, cod, sol, uid)
+    r = encadear(con, env)
+    assert r[0] != 'ERRO', r
+    assert status_de(con, antiga) == 'descartada'
+    assert con.execute('select substitui_geracao_id from hub.drone_geracoes where id = %s',
+                       (r[0][0],)).fetchone() == (None,)
+
+
+def test_publicacao_em_andamento_bloqueia(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    antiga = geracao(con, sol, 'pronta')
+    con.execute('update hub.drone_geracoes set publicar_pedido_em = now() where id = %s', (antiga,))
+    env, _ = envio_lido(con, cod, sol, uid)
+    r = encadear(con, env)
+    assert r[0] == 'ERRO' and 'publica' in r[1].lower(), r
+    assert status_de(con, antiga) == 'pronta'
+    assert abertas(con, sol) == 1
+
+
+def test_publicacao_com_erro_nao_bloqueia(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    antiga = geracao(con, sol, 'pronta', publicacao_erro='falhou')
+    con.execute('update hub.drone_geracoes set publicar_pedido_em = now() where id = %s', (antiga,))
+    env, _ = envio_lido(con, cod, sol, uid)
+    r = encadear(con, env)
+    assert r[0] != 'ERRO', r
+    assert status_de(con, antiga) == 'descartada'
+    assert status_de(con, r[0][0]) == 'fila'
+
+
+def test_geracao_processando_bloqueia(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    antiga = geracao(con, sol, 'processando')
+    env, _ = envio_lido(con, cod, sol, uid)
+    r = encadear(con, env)
+    assert r[0] == 'ERRO', r
+    assert status_de(con, antiga) == 'processando'
+    assert abertas(con, sol) == 1
+
+
+def test_encadear_e_idempotente(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    env, inf = envio_lido(con, cod, sol, uid)
+    a, b = encadear(con, env), encadear(con, env)
+    assert a[0] != 'ERRO' and a == b, (a, b)
+    assert con.execute('select count(*) from hub.drone_geracoes where infestacao_id = %s', (inf,)).fetchone() == (1,)
+
+
+def test_dois_envios_seguidos_deixam_uma_previa(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    env_a, _ = envio_lido(con, cod, sol, uid)
+    a = encadear(con, env_a)[0][0]
+    con.execute("update hub.drone_geracoes set status = 'pronta' where id = %s", (a,))
+    env_b, inf_b = envio_lido(con, cod, sol, uid)
+    b = encadear(con, env_b)[0][0]
+    assert status_de(con, a) == 'descartada'
+    assert con.execute("select id, infestacao_id from hub.drone_geracoes where solicitacao_id = %s "
+                       "and status in ('fila', 'processando', 'pronta')", (sol,)).fetchall() == [(b, inf_b)]
+
+
+def test_encadear_recusa_envio_sem_marca_ou_sem_infestacao(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    sem_marca, _ = envio_lido(con, cod, sol, uid, gerar=False)
+    assert encadear(con, sem_marca)[0] == 'ERRO'
+    sem_inf = con.execute("insert into hub.drone_envios (cod_faz, tipo, solicitacao_id, arquivos, status, enviado_por, "
+                          "gerar_ao_terminar) values (%s, 'infestacao', %s, %s, 'processando', %s, true) returning id",
+                          (cod, sol, [f'{cod}/x.shp'], uid)).fetchone()[0]
+    assert encadear(con, sem_inf)[0] == 'ERRO'
+    obst = con.execute("insert into hub.drone_envios (cod_faz, tipo, classe_m, arquivos, status, enviado_por, "
+                       "gerar_ao_terminar) values (%s, 'obstaculos', 15, %s, 'processando', %s, true) returning id",
+                       (cod, [f'{cod}/o.shp'], uid)).fetchone()[0]
+    assert encadear(con, obst)[0] == 'ERRO'
+    assert abertas(con, sol) == 0
+
+
+@pytest.mark.parametrize('encerrada', ['ok', 'cancelado'])
+def test_encadear_recusa_solicitacao_encerrada(banco_drone, encerrada):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    env, _ = envio_lido(con, cod, sol, uid)
+    con.execute('update hub.drone_solicitacoes set status = %s where id = %s', (encerrada, sol))
+    assert encadear(con, env)[0] == 'ERRO'
+    assert abertas(con, sol) == 0
+
+
+def test_encadear_so_para_service_role(banco_drone):
+    con = banco_drone
+    cod, uid, sol = cenario(con)
+    env, _ = envio_lido(con, cod, sol, uid)
+    r = como_editor(con, uid, 'select hub.drone_encadear_geracao(%s)', (env,))
+    assert r[0] == 'ERRO', r                       # a mensagem depende do idioma do servidor
+    assert abertas(con, sol) == 0
+    assert con.execute("select has_function_privilege('authenticated', 'hub.drone_encadear_geracao(bigint)', 'execute'), "
+                       "has_function_privilege('service_role', 'hub.drone_encadear_geracao(bigint)', 'execute')"
+                       ).fetchone() == (False, True)
