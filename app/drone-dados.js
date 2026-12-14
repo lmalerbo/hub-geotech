@@ -340,6 +340,23 @@ function drDecorrido(desde,agora){
   if(s<3600)return`${Math.floor(s/60)} min ${s%60} s`;
   return`${Math.floor(s/3600)} h ${String(Math.floor(s%3600/60)).padStart(2,'0')} min`;
 }
+// Tempo esperado da espera, a partir da mediana das últimas (segundos). Sem histórico: sem frase.
+function drTextoEspera(decorridoSeg,tipicoSeg){
+  if(!(tipicoSeg>0))return'';
+  const n=Math.max(1,Math.round(tipicoSeg/60));
+  return decorridoSeg>2*tipicoSeg?`Está demorando mais que o normal (costuma levar cerca de ${n} min).`:`Costuma levar cerca de ${n} min.`;
+}
+// Passos da publicação (1 = pedido recebido, 2 = o agente já está subindo para o portal).
+function drPassosPublicacao(ger){
+  return{atual:ger&&ger.publicacao_iniciada_em?2:1,titulos:['Pedido recebido','Subindo para o portal','Publicado']};
+}
+// Desde quando a tela espera o agente: o pedido de gerar ou o de publicar (null: não é uma espera).
+function drInicioEspera(est,ger){
+  if(!ger)return null;
+  if(est==='gerando')return ger.pedido_em||null;
+  if(est==='publicando')return ger.publicar_pedido_em||null;
+  return null;
+}
 function drContextoSol(c){
   if(!c)return'';
   const p=['Solicitação'+(c.solicitante?' de '+c.solicitante:'')];

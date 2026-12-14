@@ -7,7 +7,7 @@ if(document.addEventListener)document.addEventListener('visibilitychange',()=>{
 
 async function drAbrirFazenda(cod,doc){
   droFechar(true);
-  DR.cod=cod;DR.doc=doc||'normal';DR.info=DR.geo=null;DRP.gerando.clear();DR.obstGeo=null;DR.obstAss=null;DR.obstLigarAoFim=false;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.modoRemover=false;DR.ajusteId=null;DR.destaque=new Set();DR.notaCorrecao=null;
+  DR.cod=cod;DR.doc=doc||'normal';DR.info=DR.geo=null;DRP.gerando.clear();DR.obstGeo=null;DR.obstAss=null;DR.obstLigarAoFim=false;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.modoRemover=false;DR.ajusteId=null;DR.destaque=new Set();DR.notaCorrecao=null;DR.duracao=undefined;   // o tempo típico das esperas é buscado de novo a cada abertura
   drPollParar();drMapaDescartar();DR.ass=null;
   const pnl=document.getElementById('dr-faz');
   DR.voo=null;
@@ -20,16 +20,19 @@ async function drAbrirFazenda(cod,doc){
 async function drCarregarFazenda(){
   const cod=DR.cod,ciclo=DR.ciclo=(DR.ciclo||0)+1,chave=()=>DR.cod+':'+DR.ciclo,minha=cod+':'+ciclo;
   try{
-    const [geo,faz,sols,obst,par]=await Promise.all([
+    const [geo,faz,sols,obst,par,dur]=await Promise.all([
       drRpc('drone_mapa_fazenda',{p_cod_faz:cod}),
       sb.from('fazendas').select('cod_faz,nome').eq('cod_faz',cod).single().then(drSemErro),
       sb.from('drone_solicitacoes').select('id,tipo,status,observacao,solicitante_id,data_desejada,criado_em').eq('cod_faz',cod).neq('origem','legado').not('status','in','(ok,cancelado)').then(drSemErro),
       sb.from('drone_obstaculo_versoes').select('classe_m,versao,enviado_em,n_feicoes').eq('cod_faz',cod).eq('vigente',true).then(drSemErro),
       // sinal de vida do agente: só avisa, então uma falha aqui não derruba a tela
-      sb.from('drone_parametros').select('valor').eq('chave','agente_ultimo_ciclo').then(r=>r.error?{data:[]}:r,()=>({data:[]}))]);
+      sb.from('drone_parametros').select('valor').eq('chave','agente_ultimo_ciclo').then(r=>r.error?{data:[]}:r,()=>({data:[]})),
+      // tempo típico das esperas (uma vez por abertura): sem ele a tela só não mostra a frase de tempo esperado
+      DR.duracao===undefined?drRpc('drone_duracao_tipica').then(d=>d||null,()=>null):DR.duracao]);
     if(!drRespostaValida(minha,chave()))return;
+    DR.duracao=dur;
     const sIds=(sols.data||[]).map(s=>s.id),solCat=(sols.data||[]).find(s=>s.tipo==='catacao')||null;
-    const ger=sIds.length?await sb.from('drone_geracoes').select('id,solicitacao_id,status,alertas,erro,previa_pdf,publicar_pedido_em,publicacao_erro,resumo,escopo,pedido_em,iniciado_em,concluido_em,infestacao_id,substitui_geracao_id')
+    const ger=sIds.length?await sb.from('drone_geracoes').select('id,solicitacao_id,status,alertas,erro,previa_pdf,publicar_pedido_em,publicacao_iniciada_em,publicar_motivo,publicacao_erro,resumo,escopo,pedido_em,iniciado_em,concluido_em,infestacao_id,substitui_geracao_id')
       .in('solicitacao_id',sIds).neq('status','descartada').neq('status','publicada').order('id',{ascending:false}).then(drSemErro):{data:[]};
     if(!drRespostaValida(minha,chave()))return;
     // Os 5 últimos envios da fazenda podem ser todos de obstáculos: o último de infestação da Catação aberta vem à parte.
@@ -314,10 +317,25 @@ function drSoltar(e,tipo){
 }
 function drLimparErro(){const el=document.getElementById('dr-err');if(el)el.textContent='';}
 // Tempo decorrido da geração: atualiza o texto no lugar, sem redesenhar o cartão (o trilho não reinicia).
+// Atualiza também a frase de tempo esperado (#dr-espera), que muda para "demorando" depois do dobro do típico.
 function drTempoAtualizar(){
-  const el=document.getElementById('dr-decorrido'),{ger}=drAtual();
+  const el=document.getElementById('dr-decorrido'),{sol,ger}=drAtual();
   if(!el||!ger){drTempoParar();return;}
-  el.textContent=drDecorrido(ger.pedido_em,Date.now());
+  const est=drEstadoPainel({doc:DR.doc,sol,ger,edita:true,env:drEnvioCatacao()}),inicio=drInicioEspera(est,ger);
+  if(!inicio){drTempoParar();return;}
+  const agora=Date.now(),esp=document.getElementById('dr-espera');
+  el.textContent=drDecorrido(inicio,agora);
+  if(esp)esp.textContent=drTextoEspera((agora-Date.parse(inicio))/1000,drTipicoEspera(est));
+}
+// Tempo típico (segundos) da espera do estado: a mediana do documento ao gerar, a da publicação ao publicar.
+function drTipicoEspera(est){
+  const d=DR.duracao;if(!d)return null;
+  return est==='publicando'?d.publicacao:d[DR.doc];
+}
+// Linha "Costuma levar cerca de N min." abaixo dos passos. Vazia (e escondida pelo CSS) sem histórico.
+function drEsperaHtml(est,ger){
+  const inicio=drInicioEspera(est,ger),seg=inicio?(Date.now()-Date.parse(inicio))/1000:0;
+  return`<p class="dr-espera" id="dr-espera">${esc(drTextoEspera(seg,drTipicoEspera(est)))}</p>`;
 }
 function drTempoParar(){clearInterval(DR.tempo);DR.tempo=null;}
 
@@ -508,14 +526,14 @@ function drSoltaInfestacao(rotulo,dica){
       <span aria-hidden="true" class="ico">upload_file</span><span>${esc(rotulo)}</span><small>${esc(dica)}</small></button>`;
 }
 // Aviso quando o agente está calado há mais de 10 min (o pedido espera na fila).
-function drAvisoAgente(){
-  const h=drAgenteParado(DR.info.agente);
+function drAvisoAgenteHtml(){
+  const h=drAgenteParado(DR.info.agente,new Date());
   return h?`<div class="dr-nota aviso"><span aria-hidden="true" class="ico">warning</span><span>O agente está parado desde ${esc(h)}. O pedido fica na fila até ele voltar.</span></div>`:'';
 }
-// Passos do andamento da Catação (lendo, gerando, pronta). Do 3º em diante tudo conta como feito.
-function drPassosAndamentoHtml(p){
-  return p.titulos.map((t,k)=>{
-    const c=p.atual>=3||k+1<p.atual?'feito':k+1===p.atual?'agora':'',
+// Passos do andamento (lendo, gerando, publicando): atual = 1 é o primeiro passo em curso. Do 3º em diante tudo conta como feito.
+function drPassosHtml(titulos,atual){
+  return titulos.map((t,k)=>{
+    const c=atual>=3||k+1<atual?'feito':k+1===atual?'agora':'',
       ic=c==='agora'?'<span aria-hidden="true" class="ico dr-gira">progress_activity</span>'
         :`<span aria-hidden="true" class="ico">${c==='feito'?'check_circle':'radio_button_unchecked'}</span>`;
     return`<li class="${c}">${ic}${esc(t)}</li>`;}).join('');
@@ -546,8 +564,8 @@ function drPainel_lendo(){
   return{sobre:`Catação · Rev${drRevProx('catacao')}`,titulo:'Lendo os arquivos',
     corpo:`<div class="drp-gerando"><div class="drp-gerando-top"><b>O agente está lendo os arquivos</b>
         <span>enviado às ${esc(drHora(env&&env.enviado_em))}</span></div>
-        <ol class="drp-gerando-passos">${drPassosAndamentoHtml(p)}</ol></div>
-      ${drAvisoAgente()}${anterior}
+        <ol class="drp-gerando-passos">${drPassosHtml(p.titulos,p.atual)}</ol></div>
+      ${drAvisoAgenteHtml()}${anterior}
       <div class="dr-nota"><span aria-hidden="true" class="ico">notifications</span><span>Pode sair desta tela. Quando a prévia ficar pronta, ela aparece em <b>A analisar</b> e no sininho.</span></div>`,
     rodape:''};
 }
@@ -560,8 +578,8 @@ function drPainel_gerando(){
   return{sobre:`${drNomeDoc(DR.doc)} · Rev${drRevProx(DR.doc)}`,titulo:'Gerando a prévia',
     corpo:`<div class="drp-gerando"><div class="drp-gerando-top"><b>${fila?'Esperando o agente pegar o pedido':'O agente está processando'}</b>
         <span id="dr-decorrido">${esc(drDecorrido(ger.pedido_em,Date.now()))}</span></div>
-        <ol class="drp-gerando-passos">${drPassosAndamentoHtml(p)}</ol></div>
-      ${cat?drAvisoAgente():''}
+        <ol class="drp-gerando-passos">${drPassosHtml(p.titulos,p.atual)}</ol>${drEsperaHtml('gerando',ger)}</div>
+      ${drAvisoAgenteHtml()}
       ${drLinhaResumo('Incluir ou refazer',cat?'Catação inteira':(inc.join(', ')||'nenhum'))}
       ${drLinhaResumo('Remover',rem.join(', ')||'nenhum')}
       ${drLinhaResumo('Pedido em',drHora(ger.pedido_em))}
@@ -614,8 +632,16 @@ function drAtualizarPublicar(){
 }
 
 function drPainel_publicando(){
+  const {ger}=drAtual(),p=drPassosPublicacao(ger),subindo=p.atual===2;
   return{sobre:`${drNomeDoc(DR.doc)} · Rev${drRevProx(DR.doc)}`,titulo:'Publicando no portal',
-    corpo:`<div class="dr-nota"><span aria-hidden="true" class="ico dr-gira">progress_activity</span><span>O agente está subindo os arquivos para o portal. Pode sair desta tela.</span></div>`,rodape:''};
+    corpo:`<div class="drp-gerando"><div class="drp-gerando-top"><b>${subindo?'O agente está enviando ao portal':'Esperando o agente pegar o pedido'}</b>
+        <span id="dr-decorrido">${esc(drDecorrido(ger.publicar_pedido_em,Date.now()))}</span></div>
+        <ol class="drp-gerando-passos">${drPassosHtml(p.titulos,p.atual)}</ol>${drEsperaHtml('publicando',ger)}</div>
+      ${drAvisoAgenteHtml()}
+      ${drLinhaResumo('Revisão','Rev'+drRevProx(DR.doc))}
+      ${ger.publicar_motivo?drLinhaResumo('Motivo',ger.publicar_motivo):''}
+      ${drLinhaResumo('Pedido em',drHora(ger.publicar_pedido_em))}
+      <div class="dr-nota"><span aria-hidden="true" class="ico">notifications</span><span>Pode sair desta tela. Quando a publicação terminar, a revisão aparece no portal de downloads.</span></div>`,rodape:''};
 }
 
 function drPainel_erro(){
@@ -658,7 +684,7 @@ function drPainelLateral(){
     if(el){el.focus();if(pos!=null){try{el.setSelectionRange(pos,pos);}catch(_){}}}
   }
   if(est==='previa')drMostrarPdf(ger);
-  if(est==='gerando'){if(!DR.tempo)DR.tempo=setInterval(drTempoAtualizar,1000);}
+  if(drInicioEspera(est,ger)){if(!DR.tempo)DR.tempo=setInterval(drTempoAtualizar,1000);}
   else drTempoParar();
 }
 

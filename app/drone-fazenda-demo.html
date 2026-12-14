@@ -115,7 +115,7 @@ function DM_info(){
     publicacao_erro:null,resumo:null,iniciado_em:null,pedido_em:ago(72)};
   if(e==='gerando')ger.push({...base,status:'processando',pedido_em:ago(72),iniciado_em:ago(70)});
   if(e==='previa')ger.push({...base,status:'pronta',alertas:DM_ALERTAS,resumo:{aplicacao_ha:412.8,cobertura_pct:94},pedido_em:ago(1500),iniciado_em:ago(1400)});
-  if(e==='publicando')ger.push({...base,status:'pronta',alertas:DM_ALERTAS,resumo:{aplicacao_ha:412.8,cobertura_pct:94},pedido_em:ago(1500),iniciado_em:ago(1400),publicar_pedido_em:ago(30)});
+  if(e==='publicando')ger.push({...base,status:'pronta',alertas:DM_ALERTAS,resumo:{aplicacao_ha:412.8,cobertura_pct:94},pedido_em:ago(1500),iniciado_em:ago(1400),publicar_pedido_em:ago(120)});
   if(e==='erro'&&!DM_DESCARTADO)ger.push({...base,status:'erro',erro:'O shape enviado não cobre os talhões 3, 10.',pedido_em:ago(900),iniciado_em:ago(890)});
   const obst=[{classe_m:15,versao:4,enviado_em:'2026-09-18T12:00:00Z',n_feicoes:14},{classe_m:25,versao:3,enviado_em:'2026-09-18T12:00:00Z',n_feicoes:6},
     {classe_m:50,versao:2,enviado_em:ob==='velho'?'2023-03-12T10:00:00Z':'2026-08-02T12:00:00Z',n_feicoes:22}];
@@ -130,7 +130,7 @@ function DM_info(){
 
 // ── substituições (a área da fazenda chama estes nomes; aqui não há banco) ──
 async function drCarregarFazenda(){
-  DR.geo=DM_geo();DR.info=DM_info();
+  DR.geo=DM_geo();DR.info=DM_info();DR.duracao={normal:240,catacao:300,publicacao:90};   // mediana das últimas esperas, em segundos
   if(ESTADO==='montando'&&podeEditar())DR.sel=new Map([[3,'sistema'],[6,'sistema'],[10,'shape']]);
   const ass=drAssinaturaObst(DR.info.obst);
   if(ass!==DR.obstAss){DR.obstAss=ass;DR.obstGeo=null;}

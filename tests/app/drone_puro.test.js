@@ -1153,3 +1153,52 @@ test('Publicar: se a fazenda mudar durante a espera, o destaque da outra fazenda
   r.D.cod = 10372;
   delete DRPV.motivo[21];
 });
+
+// ── esperas com tempo esperado ──
+test('tempo esperado: some sem histórico e avisa quando passa do dobro', () => {
+  assert.strictEqual(ctx.drTextoEspera(30, null), '');
+  assert.strictEqual(ctx.drTextoEspera(30, 0), '');
+  assert.strictEqual(ctx.drTextoEspera(60, 240), 'Costuma levar cerca de 4 min.');
+  assert.strictEqual(ctx.drTextoEspera(480, 240), 'Costuma levar cerca de 4 min.');
+  assert.strictEqual(ctx.drTextoEspera(481, 240), 'Está demorando mais que o normal (costuma levar cerca de 4 min).');
+  assert.strictEqual(ctx.drTextoEspera(10, 20), 'Costuma levar cerca de 1 min.');
+});
+
+test('passos da publicação e início de cada espera', () => {
+  const T = '2026-12-10T10:00:00Z';
+  const p = ctx.drPassosPublicacao({ publicar_pedido_em: T, publicacao_iniciada_em: null });
+  assert.deepStrictEqual([...p.titulos], ['Pedido recebido', 'Subindo para o portal', 'Publicado']);
+  assert.strictEqual(p.atual, 1);
+  assert.strictEqual(ctx.drPassosPublicacao({ publicar_pedido_em: T, publicacao_iniciada_em: T }).atual, 2);
+  const g = { pedido_em: 'A', publicar_pedido_em: 'B' };
+  assert.strictEqual(ctx.drInicioEspera('gerando', g), 'A');
+  assert.strictEqual(ctx.drInicioEspera('publicando', g), 'B');
+  assert.strictEqual(ctx.drInicioEspera('previa', g), null);
+  assert.strictEqual(ctx.drInicioEspera('gerando', null), null);
+});
+
+test('passos em HTML: anteriores feitos, atual em curso', () => {
+  const h = ctx.drPassosHtml(['a', 'b', 'c'], 2);
+  assert.strictEqual(h.match(/class="feito"/g).length, 1);
+  assert.strictEqual(h.match(/class="agora"/g).length, 1);
+  assert.ok(h.includes('progress_activity') && h.includes('radio_button_unchecked'));
+});
+
+test('painel publicando: passos, tempo decorrido, tempo esperado, motivo e aviso do agente', () => {
+  const ger = { id: 20, solicitacao_id: 1, status: 'pronta', pedido_em: minReal(30), publicar_pedido_em: minReal(1), publicacao_iniciada_em: null, publicar_motivo: 'Ajuste' };
+  const D = montarDR({ doc: 'normal', sols: [solNormal], ger: [ger], agente: minReal(1) });
+  D.duracao = { publicacao: 90 };
+  const p = ctx.drPainel_publicando();
+  for (const t of ['Subindo para o portal', 'id="dr-decorrido"', 'Costuma levar cerca de 2 min.', 'Ajuste', 'Esperando o agente pegar o pedido', 'Pode sair desta tela']) assert.ok(p.corpo.includes(t), t);
+  assert.ok(!p.corpo.includes('O agente está parado'));
+  D.info.agente = minReal(30);
+  assert.ok(ctx.drPainel_publicando().corpo.includes('O agente está parado desde'));
+  // já subindo: muda o topo; sem motivo e sem histórico, nada de linha de motivo nem de tempo esperado
+  D.info.ger = [{ ...ger, publicacao_iniciada_em: minReal(0.5), publicar_motivo: null }];
+  D.duracao = null;
+  const q = ctx.drPainel_publicando();
+  assert.ok(q.corpo.includes('O agente está enviando ao portal'));
+  assert.ok(!q.corpo.includes('Motivo'));
+  assert.ok(!q.corpo.includes('Costuma levar'));
+  D.duracao = undefined;
+});
