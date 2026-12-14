@@ -73,10 +73,24 @@ def test_duracao_tipica_usa_as_20_mais_recentes(banco_drone_descartavel):
     con = banco_drone_descartavel
     cod, uid, _ = cenario(con)
     sol = solicitacao(con, cod, uid, 'normal')
-    geracao_pronta(con, sol, 10000, 0)
-    for i in range(1, 21):
-        geracao_pronta(con, sol, 100, i)
+    # 25 gerações antigas e lentas, depois 20 recentes e rápidas, dias de distância: sem o limite de 20
+    # a mediana dos 45 valores seria 10000
+    for d in range(25):
+        geracao_pronta(con, sol, 10000, 24 * d)
+    for d in range(100, 120):
+        geracao_pronta(con, sol, 100, 24 * d)
     assert tipicas(con, uid)['normal'] == 100
+
+
+def test_duracao_ignora_geracao_com_pronta_em_nao_posterior_ao_pedido(banco_drone_descartavel):
+    con = banco_drone_descartavel
+    cod, uid, _ = cenario(con)
+    sol = solicitacao(con, cod, uid, 'normal')
+    for i, seg in enumerate([60, 120, 180]):
+        geracao_pronta(con, sol, seg, i)
+    for i, seg in enumerate([0, 0, -50, -50]):
+        geracao_pronta(con, sol, seg, 10 + i)
+    assert tipicas(con, uid)['normal'] == 120
 
 
 def test_duracao_publicacao(banco_drone_descartavel):
@@ -96,3 +110,11 @@ def test_duracao_tipica_fechada_para_anon(banco_drone_descartavel):
         with con.transaction():
             con.execute('set local role anon')
             con.execute('select hub.drone_duracao_tipica()')
+
+
+def test_duracao_publicacao_com_menos_de_3_amostras(banco_drone_descartavel):
+    con = banco_drone_descartavel
+    cod, uid, sol = cenario(con)
+    for i, seg in enumerate([30, 60]):
+        publicada(con, sol, seg, i)
+    assert tipicas(con, uid)['publicacao'] is None
