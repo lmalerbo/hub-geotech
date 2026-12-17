@@ -52,7 +52,7 @@ var solicitacoes=[
 var PAINEL={
   solicitacoes:Q.has('vazio')?[]:solicitacoes,
   publicadas_7d:5,
-  incompletas:Array.from({length:77},(_,i)=>({cod_faz:10000+i*7,fazenda:'Faz. Modelo '+(i+1),pct:20+(i*13)%70})),
+  incompletas:Array.from({length:77},(_,i)=>({cod_faz:10000+i*7,fazenda:(i%4===0?'São João ':'Faz. Modelo ')+(i+1),pct:20+(i*13)%70})),
   obstaculos_antigos:[{cod_faz:10044,fazenda:'Santa Luzia'},{cod_faz:10191,fazenda:'Cachoeira'},{cod_faz:10266,fazenda:'Três Irmãos'}],
   fora_da_base:[{cod_faz:10310,fazenda:'Barreiro'},{cod_faz:10402,fazenda:'Recanto'}]
 };

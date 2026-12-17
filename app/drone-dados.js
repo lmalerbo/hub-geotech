@@ -28,7 +28,7 @@ function drPartesNome(nome){
 }
 // Mesma regra de drone/insumos.py::classe_pelo_nome.
 function drClassePeloNome(nome){
-  const s=drPartesNome(nome).base.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+  const s=drSemAcento(drPartesNome(nome).base);
   const m=s.match(/(\d+)\s*m(?![a-z])/)||s.match(/(\d+)$/);
   const n=m?Number(m[1]):null;
   return [15,25,50].includes(n)?n:null;
@@ -62,15 +62,35 @@ function drAgruparArquivos(arquivos){
       conflito:g.origens.length>1||g.repetida};
   });
 }
+// Minúsculas, sem acento: base das comparações de nome e da busca.
+function drSemAcento(s){return String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}
+// Texto de conflito de uma camada (mesmo nome em mais de uma origem).
+function drMotivoConflito(g){
+  const orig=[...new Set(g.origens.map(o=>o||'arquivo solto'))].join(' e ');
+  return `${g.base}: mesmo nome em ${orig} — renomeie um deles`;
+}
+// Tudo que ainda impede o envio de Obstáculos, numa linha só.
+function drResumoPendencias(grupos,escolhas){
+  const partes=[];
+  const faltam=grupos.filter(g=>g.falta.length);
+  if(faltam.length===1)partes.push(`${faltam[0].base}: falta ${faltam[0].falta.map(e=>'.'+e).join(', ')}`);
+  else if(faltam.length>1)partes.push(`Faltam arquivos em ${faltam.length} camadas`);
+  const conflitos=grupos.filter(g=>g.conflito);
+  if(conflitos.length===1)partes.push(drMotivoConflito(conflitos[0]));
+  else if(conflitos.length>1)partes.push(`${conflitos.length} camadas com nome repetido`);
+  const semClasse=grupos.filter(g=>![15,25,50].includes((escolhas||{})[g.chave])).length;
+  if(semClasse)partes.push(`Escolha a classe de ${semClasse} ${semClasse===1?'camada':'camadas'}`);
+  return partes.join(' · ');
+}
+function drIconeObstaculos(tom){return tom==='proc'?'progress_activity':(tom==='velho'||tom==='erro')?'warning':'layers';}
+// "Novo nesta prévia" na legenda: só na Normal, com prévia pronta ou publicando. est nunca é 'consulta'.
+function drMostraNovo(est,doc){return doc==='normal'&&(est==='previa'||est==='publicando');}
 // Escolhas: {[chave]: 15|25|50}. Não sobe nada; só diz o que enviar e o que falta.
 function drPlanoEnvio(grupos,escolhas){
   const falhar=motivo=>({pronto:false,motivo,arquivos:[],resumo:motivo});
   if(!grupos.length)return falhar('Nenhuma camada para enviar.');
   for(const g of grupos)if(g.falta.length)return falhar(`${g.base}: falta ${g.falta.map(e=>'.'+e).join(', ')}`);
-  for(const g of grupos)if(g.conflito){
-    const orig=[...new Set(g.origens.map(o=>o||'arquivo solto'))].join(' e ');
-    return falhar(`${g.base}: mesmo nome em ${orig} — renomeie um deles`);
-  }
+  for(const g of grupos)if(g.conflito)return falhar(drMotivoConflito(g));
   if(grupos.some(g=>![15,25,50].includes((escolhas||{})[g.chave])))return falhar('Escolha a classe de todas as camadas.');
   const arquivos=[],contagem={};
   for(const g of grupos){

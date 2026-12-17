@@ -1202,3 +1202,35 @@ test('painel publicando: passos, tempo decorrido, tempo esperado, motivo e aviso
   assert.ok(!q.corpo.includes('Costuma levar'));
   D.duracao = undefined;
 });
+
+test('rodapé de Obstáculos resume todas as pendências', () => {
+  const g = (base, falta) => ({ chave: base, base, falta, conflito: false, origens: [''], partes: {}, nomes: {} });
+  assert.strictEqual(ctx.drResumoPendencias([g('rede', ['shx'])], { rede: 15 }), 'rede: falta .shx');
+  assert.strictEqual(ctx.drResumoPendencias([g('rede', ['shx']), g('arv', ['dbf', 'prj']), g('poste', [])], {}),
+    'Faltam arquivos em 2 camadas · Escolha a classe de 3 camadas');
+  assert.strictEqual(ctx.drResumoPendencias([g('poste', [])], {}), 'Escolha a classe de 1 camada');
+  const c = { ...g('rede', []), conflito: true, origens: ['a.zip', 'b.zip'] };
+  assert.strictEqual(ctx.drResumoPendencias([c], { rede: 15 }), 'rede: mesmo nome em a.zip e b.zip — renomeie um deles');
+  assert.strictEqual(ctx.drResumoPendencias([g('poste', [])], { poste: 25 }), '');
+});
+
+test('ícone de Obstáculos só alerta quando há problema', () => {
+  assert.strictEqual(ctx.drIconeObstaculos('ok'), 'layers');
+  assert.strictEqual(ctx.drIconeObstaculos('velho'), 'warning');
+  assert.strictEqual(ctx.drIconeObstaculos('erro'), 'warning');
+  assert.strictEqual(ctx.drIconeObstaculos('proc'), 'progress_activity');
+});
+
+test('legenda mostra "novo nesta prévia" também durante a publicação', () => {
+  assert.strictEqual(ctx.drMostraNovo('previa', 'normal'), true);
+  assert.strictEqual(ctx.drMostraNovo('publicando', 'normal'), true);
+  assert.strictEqual(ctx.drMostraNovo('previa', 'catacao'), false);
+  assert.strictEqual(ctx.drMostraNovo('montando', 'normal'), false);
+});
+
+test('busca na gaveta de atenção por código ou nome, sem acento', () => {
+  const it = [{ cod_faz: 10974, fazenda: 'São João', extra: '40%' }, { cod_faz: 10008, fazenda: 'Pedra', extra: '80%' }];
+  assert.deepStrictEqual([...ctx.driFiltrarAtencao(it, 'SAO')].map(x => x.cod_faz), [10974]);
+  assert.deepStrictEqual([...ctx.driFiltrarAtencao(it, '1000')].map(x => x.cod_faz), [10008]);
+  assert.strictEqual(ctx.driFiltrarAtencao(it, '  ').length, 2);
+});

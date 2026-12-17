@@ -280,30 +280,50 @@ function driVoltar(){
 // Faixa Atenção: gaveta à direita com as fazendas da categoria. X, Esc ou fundo fecham; o foco volta ao botão da faixa.
 const DRI_ATENCAO_TIT={incompletas:'Normais incompletas',obstaculos_antigos:'Obstáculos com mais de 24 meses',fora_da_base:'Talhões fora da Base'};
 let driFocoAtencao=null;
+// Filtra a lista da gaveta por código ou nome (sem acento, sem diferenciar maiúsculas). Texto vazio devolve tudo.
+function driFiltrarAtencao(itens,texto){
+  const t=String(texto==null?'':texto).trim();
+  if(!t)return itens;
+  const q=drSemAcento(t);
+  return itens.filter(it=>String(it.cod_faz).includes(t)||drSemAcento(it.fazenda).includes(q));
+}
 function driAtencaoAbrir(chave){
   if(document.getElementById('dri-fundo'))return;
   const itens=driAtencaoItens(DR.painel,chave);
   driFocoAtencao=document.querySelector(`.dri-at[data-chave="${chave}"]`);
   const fundo=document.createElement('div');
   fundo.id='dri-fundo';fundo.className='dri-fundo';
-  const linhas=itens.map((it,i)=>`<button class="dri-linha" data-i="${i}"><span class="dr-cod">${esc(it.cod_faz)}</span><span class="dri-linha-n">${esc(it.fazenda)}</span><span class="dri-linha-x">${esc(it.extra)}</span></button>`).join('');
+  const busca=itens.length>5?'<div class="dri-gav-b"><input type="search" id="dri-gav-q" class="dri-gav-q" placeholder="Buscar por código ou nome" aria-label="Buscar por código ou nome" autocomplete="off"></div>':'';
   // esc-ok
   fundo.innerHTML=`<aside class="dri-gaveta" id="dri-gaveta" role="dialog" aria-modal="true" aria-labelledby="dri-gav-t">
     <header><h2 id="dri-gav-t">${esc(DRI_ATENCAO_TIT[chave])}</h2><button class="dr-x" id="dri-gav-x" aria-label="Fechar"><span aria-hidden="true" class="ico">close</span></button></header>
-    <p class="dri-gav-n">${itens.length} ${itens.length===1?'fazenda':'fazendas'}</p>
-    <div class="dri-gav-l">${linhas||'<p class="dri-vazio">Nenhuma fazenda nesta lista.</p>'}</div>
+    ${busca}<p class="dri-gav-n" id="dri-gav-n" aria-live="polite"></p>
+    <div class="dri-gav-l" id="dri-gav-l"></div>
   </aside>`;
   document.body.appendChild(fundo);
+  let atual=itens;
+  const desenhar=()=>{
+    const q=fundo.querySelector('#dri-gav-q'),f=q?q.value:'';
+    atual=driFiltrarAtencao(itens,f);
+    const filtrando=!!f.trim();
+    fundo.querySelector('#dri-gav-n').textContent=filtrando?`${atual.length} de ${itens.length} fazendas`:`${itens.length} ${itens.length===1?'fazenda':'fazendas'}`;
+    fundo.querySelector('#dri-gav-l').innerHTML=atual.map((it,i)=>`<button class="dri-linha" data-i="${i}"><span class="dr-cod">${esc(it.cod_faz)}</span><span class="dri-linha-n">${esc(it.fazenda)}</span><span class="dri-linha-x">${esc(it.extra)}</span><span aria-hidden="true" class="ico">chevron_right</span></button>`).join('') // esc-ok
+      ||`<p class="dri-vazio">${filtrando?'Nenhuma fazenda com esse código ou nome.':'Nenhuma fazenda nesta lista.'}</p>`;
+  };
+  desenhar();
+  const q=fundo.querySelector('#dri-gav-q');
+  if(q)q.oninput=desenhar;
   fundo.onclick=e=>{if(e.target===fundo)driAtencaoFechar();};
   fundo.querySelector('#dri-gav-x').onclick=driAtencaoFechar;
-  fundo.querySelectorAll('.dri-linha').forEach(b=>b.onclick=()=>{
-    const it=itens[Number(b.dataset.i)];
+  fundo.querySelector('#dri-gav-l').onclick=e=>{
+    const b=e.target.closest('.dri-linha');if(!b)return;
+    const it=atual[Number(b.dataset.i)];if(!it)return;
     driAtencaoFechar();
     driAbrirFazenda(it.cod_faz,null,{obstaculos:chave==='obstaculos_antigos'});
-  });
+  };
   fundo._esc=e=>{if(e.key==='Escape'){e.preventDefault();driAtencaoFechar();}};
   document.addEventListener('keydown',fundo._esc);
-  fundo.querySelector('#dri-gav-x').focus();
+  (q||fundo.querySelector('#dri-gav-x')).focus();
 }
 function driAtencaoFechar(){
   const fundo=document.getElementById('dri-fundo');
