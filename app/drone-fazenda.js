@@ -438,16 +438,16 @@ function drDicaHtml(est){
 function drLegendaHtml(est){
   const sw=(cor,borda,t)=>`<span><i style="background:${cor};border-color:${borda}"></i>${t}</span>`;
   const dot=c=>`<span><i class="dr-bola" style="background:${DR_OBS_COR[c]}"></i>${c} m</span>`;
-  if(est==='previa'||est==='publicando'){
-    const {ger}=drAtual(),x=DR.geo[DR.doc],pronta=est==='publicando'||DR.previa&&ger&&DR.previa.gerId===ger.id;
+  const novo=drMostraNovo(est,DR.doc)?`<span><i style="background:none;border:2.5px solid #2f7a3e;box-sizing:border-box"></i>novo nesta prévia</span>`:'';
+  if(est==='previa'){
+    const {ger}=drAtual(),x=DR.geo[DR.doc],pronta=DR.previa&&ger&&DR.previa.gerId===ger.id;
     const prev=pronta?sw(DR_COR[DR.doc],'#1f2a30',`prévia Rev${drRevProx(DR.doc)}`):'<span>carregando a prévia no mapa…</span>';
     const vig=x?`<span><i style="background:none;border:1.5px dashed #1f2a30;box-sizing:border-box"></i>vigente (Rev${x.revisao})</span>`:'';
-    const novo=drMostraNovo(est,DR.doc)?`<span><i style="background:none;border:2.5px solid #2f7a3e;box-sizing:border-box"></i>novo nesta prévia</span>`:'';
     return prev+vig+novo+dot(15)+dot(25)+dot(50);
   }
   if(DR.doc==='catacao')return sw(DR_COR.catacao,'#1f2a30','Catação vigente'+(DR.geo.catacao?` (Rev${DR.geo.catacao.revisao})`:''));
   const vig=sw(DR_COR.normal,'#1f2a30','aplicação vigente');
-  return vig+sw(DR_COR.sem,'#1f2a30','sem projeto')+sw('#d9defc',DR_COR.sel,'na revisão')+sw('#fff',DR_COR.fora,'fora da Base');
+  return vig+novo+sw(DR_COR.sem,'#1f2a30','sem projeto')+sw('#d9defc',DR_COR.sel,'na revisão')+sw('#fff',DR_COR.fora,'fora da Base');
 }
 // Barra de ferramentas, dica, Camadas e legenda dependem do estado do painel (drEstadoPainel).
 function drMapaUi(){

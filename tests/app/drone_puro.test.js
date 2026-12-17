@@ -1234,3 +1234,47 @@ test('busca na gaveta de atenção por código ou nome, sem acento', () => {
   assert.deepStrictEqual([...ctx.driFiltrarAtencao(it, '1000')].map(x => x.cod_faz), [10008]);
   assert.strictEqual(ctx.driFiltrarAtencao(it, '  ').length, 2);
 });
+
+// ── Rodada 1 da Tarefa 7: legenda por estado ──
+function legenda(doc, est) {
+  const tipo = doc;
+  const D = montarDR({ doc, sols: [{ id: 7, tipo, status: 'solicitado', criado_em: minReal(60) }], ger: [{ id: 21, solicitacao_id: 7, status: 'pronta' }] });
+  D.previa = { gerId: 21, feature: null };
+  return ctx.drLegendaHtml(est);
+}
+
+test('legenda da Normal em publicando: só a vigente e "novo nesta prévia"', () => {
+  const h = legenda('normal', 'publicando');
+  assert.ok(h.includes('novo nesta prévia'));
+  assert.ok(!h.includes('prévia Rev'));
+  assert.ok(!h.includes('vigente (Rev'));      // o tracejado da vigente só existe na prévia
+  assert.ok(h.includes('aplicação vigente'));
+});
+
+test('legenda da Catação em publicando: Catação vigente, sem "novo nesta prévia"', () => {
+  const h = legenda('catacao', 'publicando');
+  assert.ok(h.includes('Catação vigente (Rev3)'));
+  assert.ok(!h.includes('novo nesta prévia'));
+  assert.ok(!h.includes('prévia Rev'));
+});
+
+test('legenda da Normal em prévia continua igual', () => {
+  const h = legenda('normal', 'previa');
+  assert.ok(h.includes('prévia Rev3'));
+  assert.ok(h.includes('vigente (Rev2)'));
+  assert.ok(h.includes('novo nesta prévia'));
+  assert.ok(h.includes('15 m') && h.includes('50 m'));
+});
+
+test('busca da gaveta com consulta acentuada acha com e sem acento', () => {
+  const it = [{ cod_faz: 1, fazenda: 'Sao Jose' }, { cod_faz: 2, fazenda: 'São João' }, { cod_faz: 3, fazenda: 'Pedra' }];
+  assert.deepStrictEqual([...ctx.driFiltrarAtencao(it, 'são')].map(x => x.cod_faz), [1, 2]);
+});
+
+test('resumo de pendências: dois conflitos e falta mais conflito juntos', () => {
+  const g = (base, extra = {}) => ({ chave: base, base, falta: [], conflito: false, origens: [''], partes: {}, nomes: {}, ...extra });
+  const c = base => g(base, { conflito: true, origens: ['a.zip', 'b.zip'] });
+  assert.strictEqual(ctx.drResumoPendencias([c('rede'), c('arv')], { rede: 15, arv: 25 }), '2 camadas com nome repetido');
+  assert.strictEqual(ctx.drResumoPendencias([g('poste', { falta: ['shx'] }), c('rede')], { poste: 15, rede: 25 }),
+    'poste: falta .shx · rede: mesmo nome em a.zip e b.zip — renomeie um deles');
+});
