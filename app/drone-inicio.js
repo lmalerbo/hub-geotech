@@ -9,6 +9,14 @@ function driColuna(sol){
   if(g.status==='pronta')return g.publicar_pedido_em&&!g.publicacao_erro?'desenvolvimento':'analisar';
   return'solicitacoes';
 }
+// Frase para o leitor de tela quando um cartão chega em A analisar vindo de outra coluna (null: não anuncia).
+function driTextoAnuncio(colAntes,colDepois,sol){
+  if(colDepois!=='analisar'||!colAntes||colAntes===colDepois)return null;
+  const g=sol&&sol.geracao,f=sol&&sol.fazenda;
+  if(g&&g.status==='erro')return`Erro na geração: ${f}.`;
+  if(g&&g.publicacao_erro)return`Erro ao publicar: ${f}.`;
+  return`Prévia pronta para conferir: ${f}.`;
+}
 // Em curso = a máquina está trabalhando: geração na fila/processando ou publicação pedida e sem erro.
 function driEmCurso(g){
   if(!g)return false;
@@ -142,6 +150,9 @@ function driDesenhar(painel){
     novos[c]=g[c].map(s=>{const n={id:String(s.id),ass:JSON.stringify(s)+'|'+editor,sol:s};porId.set(n.id,n);return n;});
   });
   const cartao=(lista,id)=>[...lista.children].find(el=>el.dataset.id===id);
+  // Coluna de cada cartão antes do redesenho, para anunciar quem chegou em A analisar.
+  const colAntes=new Map();
+  sec.querySelectorAll('.dri-card').forEach(el=>{const c=el.closest('.dri-col');if(c)colAntes.set(el.dataset.id,c.dataset.col);});
   Mo.mover(sec,()=>{
     DRI_COLUNAS.forEach(c=>{
       const lista=sec.querySelector(`.dri-col[data-col="${c}"] .dri-lista`);
@@ -162,6 +173,9 @@ function driDesenhar(painel){
     });
   });
   DRI_COLUNAS.forEach(c=>{const n=sec.querySelector(`.dri-col[data-col="${c}"] .dri-n`);if(n)n.textContent=novos[c].length;});
+  const falas=[];
+  DRI_COLUNAS.forEach(c=>novos[c].forEach(n=>{const f=driTextoAnuncio(colAntes.get(n.id),c,n.sol);if(f)falas.push(f);}));
+  if(falas.length)drAnunciar(falas.join(' '));
   const pub=document.getElementById('dri-pub7');
   if(pub)pub.textContent='Publicadas nos últimos 7 dias: '+(painel.publicadas_7d||0);
   driFaixa(painel);
@@ -228,6 +242,7 @@ async function droneIniciar(){
     <div id="dr-trab" hidden>
       <div class="dr-pnl" id="dr-faz"><div class="dr-vazio">Escolha um projeto ou busque uma fazenda</div></div></div>`;
     root.dataset.pronto='1';
+    drAnunciar('');   // a região de anúncios existe antes do primeiro aviso
     if(document.addEventListener)document.addEventListener('keydown',driTecla);
     const sec=root.querySelector('.dri-cols');
     Mo.carregando(sec);await drCarregarPainel();Mo.pronto(sec);
@@ -274,6 +289,7 @@ function driVoltar(){
   DR.cod=null;
   document.getElementById('dri').hidden=false;
   document.getElementById('dr-trab').hidden=true;
+  drAnunciar('');
   drCarregarPainel();
 }
 

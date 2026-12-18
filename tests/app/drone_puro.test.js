@@ -1278,3 +1278,137 @@ test('resumo de pendências: dois conflitos e falta mais conflito juntos', () =>
   assert.strictEqual(ctx.drResumoPendencias([g('poste', { falta: ['shx'] }), c('rede')], { poste: 15, rede: 25 }),
     'poste: falta .shx · rede: mesmo nome em a.zip e b.zip — renomeie um deles');
 });
+
+// ── Anúncios para leitor de tela ──
+test('anúncios de mudança no painel da fazenda', () => {
+  const t = ctx.drTextoTransicao;
+  assert.strictEqual(t(null, 'gerando'), null);
+  assert.strictEqual(t('gerando', 'gerando'), null);
+  assert.strictEqual(t('catacao', 'lendo'), 'Lendo os arquivos.');
+  assert.strictEqual(t('montando', 'gerando'), 'Gerando a prévia.');
+  assert.strictEqual(t('lendo', 'gerando'), 'Arquivos lidos. Gerando a prévia.');
+  assert.strictEqual(t('gerando', 'previa'), 'Prévia pronta para conferir.');
+  assert.strictEqual(t('gerando', 'erro'), 'A geração falhou.');
+  assert.strictEqual(t('previa', 'publicando'), 'Publicando no portal.');
+  assert.strictEqual(t('publicando', 'previa'), 'Falha ao publicar.');
+  assert.strictEqual(t('publicando', 'montando'), 'Revisão publicada no portal.');
+  assert.strictEqual(t('publicando', 'catacao'), 'Revisão publicada no portal.');
+  assert.strictEqual(t('previa', 'montando'), null);
+  assert.strictEqual(t('lendo', 'previa', true), 'Falha ao processar os arquivos.');
+  assert.strictEqual(t('lendo', 'catacao', true), 'Falha ao processar os arquivos.');
+  assert.strictEqual(t('lendo', 'previa', false), 'Prévia pronta para conferir.');
+  assert.strictEqual(t('lendo', 'catacao', false), null);
+  assert.strictEqual(t('lendo', 'erro', false), 'A geração falhou.');
+});
+
+test('anúncios do Início quando um cartão chega em A analisar', () => {
+  const T = '2026-12-10T10:00:00Z';
+  const pronta = { fazenda: 'Pedra', geracao: { status: 'pronta' } };
+  const erro = { fazenda: 'Pedra', geracao: { status: 'erro', erro: 'x' } };
+  const pubErro = { fazenda: 'Pedra', geracao: { status: 'pronta', publicar_pedido_em: T, publicacao_erro: 'y' } };
+  assert.strictEqual(ctx.driTextoAnuncio('desenvolvimento', 'analisar', pronta), 'Prévia pronta para conferir: Pedra.');
+  assert.strictEqual(ctx.driTextoAnuncio('desenvolvimento', 'analisar', erro), 'Erro na geração: Pedra.');
+  assert.strictEqual(ctx.driTextoAnuncio('desenvolvimento', 'analisar', pubErro), 'Erro ao publicar: Pedra.');
+  assert.strictEqual(ctx.driTextoAnuncio('solicitacoes', 'analisar', pronta), 'Prévia pronta para conferir: Pedra.');
+  assert.strictEqual(ctx.driTextoAnuncio(undefined, 'analisar', pronta), null);
+  assert.strictEqual(ctx.driTextoAnuncio('analisar', 'analisar', pronta), null);
+  assert.strictEqual(ctx.driTextoAnuncio('solicitacoes', 'desenvolvimento', pronta), null);
+});
+
+// drPainelLateral num contexto novo (testes antes deste trocam funções do ctx principal) e com um documento de mentira:
+// o que importa é o que ele anuncia, e quando.
+function painelComAnuncios() {
+  const c = { document: {}, sb: {}, console, setInterval: () => 1, clearInterval: () => {} };
+  vm.createContext(c);
+  for (const f of ['drone-dados', 'drone-previa', 'drone-inicio', 'drone-fazenda', 'drone-obstaculos'])
+    vm.runInContext(fs.readFileSync(__dirname + '/../../app/' + f + '.js', 'utf8'), c);
+  c.esc = ctx.esc;
+  const falas = [];
+  const el = () => ({ innerHTML: '', scrollTop: 0, contains: () => false, insertAdjacentHTML() {}, querySelector: () => null });
+  const els = { 'dr-side-corpo': el(), 'dr-side': el(), 'dr-side-cab': el(), 'dr-side-rodape': el() };
+  c.document = { getElementById: id => els[id] || null };
+  c.drMapaUi = () => {}; c.drMostrarPdf = () => {};
+  c.drAnunciar = t => falas.push(t);
+  c.podeEditar = () => true; c.fmtNum = n => String(n);
+  const DR2 = vm.runInContext('DR', c);
+  const monta = ({ doc = 'catacao', sols = [], ger = [], envios = [] }) => {
+    DR2.cod = 10372; DR2.doc = doc;
+    DR2.geo = { features: [], normal: { revisao: 2, area_ha: 100 }, catacao: { revisao: 3, area_ha: 12 }, cobertura_pct: 80 };
+    DR2.info = { faz: { nome: 'Faz. Teste' }, sols, ger, envios, obst: [], revs: [], agente: '', origem: null };
+    DR2.painel = { solicitacoes: [] };
+  };
+  return { c, DR2, falas, monta };
+}
+
+test('drPainelLateral anuncia só quando o estado muda, e a primeira leitura é muda', () => {
+  const { c, DR2, falas, monta } = painelComAnuncios();
+  monta({ sols: [solCat], envios: [envInf('ok', 30)], ger: [{ id: 9, solicitacao_id: 2, status: 'processando', pedido_em: minReal(2) }] });
+  c.drPainelLateral();
+  assert.deepStrictEqual([...falas], []);              // primeira leitura: nada
+  assert.strictEqual(DR2.estAnuncio, 'gerando');
+  c.drPainelLateral(); c.drPainelLateral();            // o relógio e os recarregamentos repetem o mesmo estado
+  assert.deepStrictEqual([...falas], []);
+  DR2.info.ger = [{ id: 9, solicitacao_id: 2, status: 'pronta' }];
+  c.drPainelLateral();
+  assert.deepStrictEqual([...falas], ['Prévia pronta para conferir.']);
+  c.drPainelLateral();
+  assert.strictEqual(falas.length, 1);                 // repetir não anuncia de novo
+});
+
+test('drPainelLateral: arquivo novo quebrado com prévia antiga na tela anuncia a falha', () => {
+  const { c, DR2, falas, monta } = painelComAnuncios();
+  monta({ sols: [solCat], envios: [envInf('processando', 1)], ger: [{ id: 9, solicitacao_id: 2, status: 'pronta' }] });
+  c.drPainelLateral();
+  assert.strictEqual(DR2.estAnuncio, 'lendo');
+  DR2.info.envios = [envInf('erro', 1, { erro: 'Arquivo sem .prj' })];
+  c.drPainelLateral();
+  assert.strictEqual(DR2.estAnuncio, 'previa');
+  assert.deepStrictEqual([...falas], ['Falha ao processar os arquivos.']);
+});
+
+test('trocar de fazenda ou de documento não anuncia transição falsa', async () => {
+  const { c, DR2, falas, monta } = painelComAnuncios();
+  c.drMarcarFora = () => {}; c.drRedesenhar = () => {}; c.drAtualizarSelecaoMapa = () => {};
+  monta({ sols: [solCat], envios: [envInf('processando', 1)] });
+  c.drPainelLateral();
+  assert.strictEqual(DR2.estAnuncio, 'lendo');
+  c.drTrocarDoc('normal');
+  assert.strictEqual(DR2.estAnuncio, null);
+  monta({ doc: 'normal', sols: [{ id: 3, tipo: 'normal', status: 'solicitado', criado_em: minReal(60) }], ger: [{ id: 10, solicitacao_id: 3, status: 'pronta' }] });
+  c.drPainelLateral();                                 // outro documento já em 'previa': sem fala
+  assert.deepStrictEqual([...falas], []);
+  assert.strictEqual(DR2.estAnuncio, 'previa');
+  // trocar de fazenda: drAbrirFazenda zera o estado antes de carregar
+  c.droFechar = () => {}; c.drPollParar = () => {}; c.drMapaDescartar = () => {}; c.drCarregarFazenda = async () => {};
+  c.Mo = { carregando() {}, pronto() {} };
+  c.document = { getElementById: () => ({}) };
+  await c.drAbrirFazenda(20000, 'normal');
+  assert.strictEqual(DR2.estAnuncio, null);
+  assert.deepStrictEqual([...falas], ['']);            // só a região viva sendo criada, sem frase
+});
+
+test('drAnunciar: região viva única, esvaziada e preenchida no quadro seguinte', () => {
+  const corpo = { filhos: [], appendChild(n) { this.filhos.push(n); } };
+  const salvo = { doc: ctx.document, raf: ctx.requestAnimationFrame };
+  const filas = [];
+  ctx.requestAnimationFrame = f => filas.push(f);
+  ctx.document = {
+    body: corpo,
+    getElementById: id => corpo.filhos.find(n => n.id === id) || null,
+    createElement: () => ({ id: '', className: '', textContent: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }),
+  };
+  try {
+    ctx.drAnunciar('');
+    assert.strictEqual(corpo.filhos.length, 1);
+    const n = corpo.filhos[0];
+    assert.strictEqual(n.id, 'dr-anuncio');
+    assert.strictEqual(n.className, 'dr-sr');
+    assert.strictEqual(n.attrs.role, 'status');
+    assert.strictEqual(n.attrs['aria-live'], 'polite');
+    ctx.drAnunciar('Gerando a prévia.');
+    assert.strictEqual(corpo.filhos.length, 1);          // reaproveita a região
+    assert.strictEqual(n.textContent, '');               // esvazia primeiro
+    filas.forEach(f => f());
+    assert.strictEqual(n.textContent, 'Gerando a prévia.');
+  } finally { ctx.document = salvo.doc; ctx.requestAnimationFrame = salvo.raf; }
+});

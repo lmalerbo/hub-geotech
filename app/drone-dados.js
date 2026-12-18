@@ -366,6 +366,19 @@ function drTextoEspera(decorridoSeg,tipicoSeg){
   const n=Math.max(1,Math.round(tipicoSeg/60));
   return decorridoSeg>2*tipicoSeg?`Está demorando mais que o normal (costuma levar cerca de ${n} min).`:`Costuma levar cerca de ${n} min.`;
 }
+// Frase que o leitor de tela ouve quando o estado do processo muda (null: não anuncia).
+// envioErro: o último envio de infestação da solicitação tem erro (a prévia antiga pode continuar na tela).
+function drTextoTransicao(de,para,envioErro){
+  if(!de||de===para)return null;
+  if(de==='lendo'&&envioErro)return'Falha ao processar os arquivos.';
+  if(para==='lendo')return'Lendo os arquivos.';
+  if(para==='gerando')return de==='lendo'?'Arquivos lidos. Gerando a prévia.':'Gerando a prévia.';
+  if(para==='previa')return de==='publicando'?'Falha ao publicar.':'Prévia pronta para conferir.';
+  if(para==='erro')return'A geração falhou.';
+  if(para==='publicando')return'Publicando no portal.';
+  if((para==='montando'||para==='catacao')&&de==='publicando')return'Revisão publicada no portal.';
+  return null;
+}
 // Passos da publicação (1 = pedido recebido, 2 = o agente já está subindo para o portal).
 function drPassosPublicacao(ger){
   return{atual:ger&&ger.publicacao_iniciada_em?2:1,titulos:['Pedido recebido','Subindo para o portal','Publicado']};

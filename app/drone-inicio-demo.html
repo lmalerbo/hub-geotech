@@ -33,6 +33,7 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function podeEditar(){return !/editar=0/.test(location.search);}
 function trocar(){}
 function drMapaDescartar(){}
+var ANUNCIOS=[];function drAnunciar(t){if(t)ANUNCIOS.push(t);}   // o real fica em drone-fazenda.js; aqui só anota o que seria dito
 function drAbrirFazenda(c){document.getElementById('dr-faz').innerHTML='<div class="dr-vazio">Fazenda '+c+' (demo)</div>';} // esc-ok
 var sol=o=>({id:o.id,cod_faz:o.cod,fazenda:o.faz,tipo:o.tipo,status:o.status,observacao:o.obs||null,solicitante:o.sol||null,criado_em:o.criado,data_desejada:o.data||null,geracao:o.ger||null});
 var solicitacoes=[

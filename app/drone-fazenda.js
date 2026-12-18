@@ -7,8 +7,9 @@ if(document.addEventListener)document.addEventListener('visibilitychange',()=>{
 
 async function drAbrirFazenda(cod,doc){
   droFechar(true);
-  DR.cod=cod;DR.doc=doc||'normal';DR.info=DR.geo=null;DRP.gerando.clear();DR.obstGeo=null;DR.obstAss=null;DR.obstLigarAoFim=false;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.modoRemover=false;DR.ajusteId=null;DR.destaque=new Set();DR.notaCorrecao=null;DR.duracao=undefined;   // o tempo típico das esperas é buscado de novo a cada abertura
+  DR.cod=cod;DR.doc=doc||'normal';DR.info=DR.geo=null;DRP.gerando.clear();DR.obstGeo=null;DR.obstAss=null;DR.obstLigarAoFim=false;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.modoRemover=false;DR.ajusteId=null;DR.destaque=new Set();DR.notaCorrecao=null;DR.duracao=undefined;DR.estAnuncio=null;   // o tempo típico das esperas é buscado de novo a cada abertura
   drPollParar();drMapaDescartar();DR.ass=null;
+  drAnunciar('');   // a região de anúncios existe antes do primeiro aviso
   const pnl=document.getElementById('dr-faz');
   DR.voo=null;
   Mo.carregando(pnl);await drCarregarFazenda();Mo.pronto(pnl);
@@ -82,7 +83,7 @@ function drRedesenhar(){
   DR.ass=ass;drDesenhar(partes);
 }
 // Troca Normal/Catação: o mapa fica, só as fontes e a cor mudam.
-function drTrocarDoc(doc){if(doc===DR.doc)return;DR.doc=doc;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.destaque=new Set();DR.notaCorrecao=null;drMarcarFora();drRedesenhar();drAtualizarSelecaoMapa();}
+function drTrocarDoc(doc){if(doc===DR.doc)return;DR.doc=doc;DR.sel=new Map();DR.rem=new Set();DR.foraMarcado=false;DR.destaque=new Set();DR.notaCorrecao=null;DR.estAnuncio=null;drMarcarFora();drRedesenhar();drAtualizarSelecaoMapa();}
 function drMarcarFora(){
   const {sol,ger}=drAtual();
   DR.foraMarcado=drMarcarForaDaBase(DR.geo,drEstadoPainel({doc:DR.doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()}),DR.rem,DR.foraMarcado);
@@ -664,9 +665,25 @@ function drPainel_consulta(){
     rodape:''};
 }
 
+// Região viva para leitor de tela: esvazia e preenche no quadro seguinte, senão a mesma frase repetida não é lida.
+function drAnunciar(texto){
+  let el=document.getElementById('dr-anuncio');
+  if(!el){
+    el=document.createElement('div');el.id='dr-anuncio';el.className='dr-sr';
+    el.setAttribute('role','status');el.setAttribute('aria-live','polite');
+    document.body.appendChild(el);
+  }
+  el.textContent='';
+  if(texto)requestAnimationFrame(()=>{el.textContent=texto;});
+}
+
 function drPainelLateral(){
   const side=document.getElementById('dr-side-corpo'),aside=document.getElementById('dr-side');if(!side)return;
   const {sol,ger}=drAtual(),doc=DR.doc,est=drEstadoPainel({doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()});
+  // Só anuncia quando o estado muda de verdade; trocar de fazenda ou de documento zera DR.estAnuncio e a primeira leitura é muda.
+  const fala=drTextoTransicao(DR.estAnuncio,est,!!drUltimoEnvio(DR.info.envios,'infestacao',sol&&sol.id)?.erro);
+  DR.estAnuncio=est;
+  if(fala)drAnunciar(fala);
   // Foco (Passo 10): o redesenho põe de volta o elemento marcado com data-foco, com o cursor no mesmo lugar.
   const foco=document.activeElement,dentro=!!aside&&!!foco&&aside.contains(foco),marca=dentro?foco.dataset.foco:null,pos=dentro?foco.selectionStart:null;
   drMapaUi();
