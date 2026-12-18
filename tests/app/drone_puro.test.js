@@ -1544,3 +1544,12 @@ test('drPainelLateral: envio ok com só o aviso do encadeamento não anuncia fal
   assert.strictEqual(DR2.estAnuncio, 'previa');
   assert.ok(!falas.includes('Falha ao processar os arquivos.'));
 });
+
+test('sem "agora": drEnvioPendente, drEnvioTravado e drAgenteParado usam a hora atual', () => {
+  assert.strictEqual(ctx.drEnvioPendente(envInf('fila', 5)), true);
+  assert.strictEqual(ctx.drEnvioPendente(envInf('fila', 180)), false);
+  assert.strictEqual(ctx.drEnvioTravado(envInf('fila', 5)), false);
+  assert.strictEqual(ctx.drEnvioTravado(envInf('fila', 180)), true);
+  assert.strictEqual(ctx.drAgenteParado(minReal(5)), null);
+  assert.match(ctx.drAgenteParado(minReal(30)), /^\d{2}:\d{2}$/);
+});

@@ -162,13 +162,13 @@ function drSemErro(r){if(r&&r.error)throw new Error(r.error.message||'Falha ao l
 function drUltimoEnvio(envios,tipo,solId){return (envios||[]).find(e=>e.tipo===tipo&&(solId===undefined||e.solicitacao_id===solId))||null;}
 // Envio em fila/processando há mais de 2 h: o agente provavelmente está fora. Não segura mais a janela.
 const DR_ENVIO_TRAVA_H=2;
-function drEnvioTravado(e,agora){
+function drEnvioTravado(e,agora=new Date()){
   if(!e||!['fila','processando'].includes(e.status)||!e.enviado_em)return false;
   return new Date(agora)-new Date(e.enviado_em)>DR_ENVIO_TRAVA_H*36e5;
 }
 
 // Envio ainda andando (fila/processando) e não travado: é o que mostra "lendo os arquivos" e segura a geração manual.
-function drEnvioPendente(e,agora){return !!e&&['fila','processando'].includes(e.status)&&!drEnvioTravado(e,agora);}
+function drEnvioPendente(e,agora=new Date()){return !!e&&['fila','processando'].includes(e.status)&&!drEnvioTravado(e,agora);}
 // Envio de infestação que falhou, ou foi lido mas trouxe aviso (envio ok com erro), e é mais novo que a geração
 // mostrada: é o que o analista precisa ver, senão a prévia/erro antigo parece ser do arquivo novo. Senão null.
 function drErroEnvioVisivel(env,ger){
