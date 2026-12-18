@@ -1522,3 +1522,14 @@ test('painel da catação: envio travado há mais de 2 h diz que o envio parou',
   montarDR({ sols: [solCat], envios: [envInf('ok', 180)] });
   assert.ok(!ctx.drPainel_catacao().corpo.includes('parou'));
 });
+
+test('assinatura das etapas muda quando o envio de infestação passa a pendente', () => {
+  const g = gerComPedido();
+  const base = montarDR({ sols: [solCat], ger: [g], envios: [envInf('ok', 30)] });
+  const antes = ctx.drAssinaturas(base.info, base.geo, 'catacao');
+  const lendo = montarDR({ sols: [solCat], ger: [g], envios: [envInf('processando', 1)] });
+  const depois = ctx.drAssinaturas(lendo.info, lendo.geo, 'catacao');
+  assert.notStrictEqual(antes.etapas, depois.etapas);
+  const igual = montarDR({ sols: [solCat], ger: [g], envios: [envInf('ok', 31)] });
+  assert.strictEqual(antes.etapas, ctx.drAssinaturas(igual.info, igual.geo, 'catacao').etapas);   // o relógio não muda a parte
+});
