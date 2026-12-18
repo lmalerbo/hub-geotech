@@ -1412,3 +1412,50 @@ test('drAnunciar: região viva única, esvaziada e preenchida no quadro seguinte
     assert.strictEqual(n.textContent, 'Gerando a prévia.');
   } finally { ctx.document = salvo.doc; ctx.requestAnimationFrame = salvo.raf; }
 });
+
+test('anúncio do Início sem nome de fazenda não diz "undefined"', () => {
+  assert.strictEqual(ctx.driTextoAnuncio('desenvolvimento', 'analisar', { geracao: { status: 'pronta' } }), 'Prévia pronta para conferir.');
+  assert.strictEqual(ctx.driTextoAnuncio('desenvolvimento', 'analisar', { geracao: { status: 'erro' } }), 'Erro na geração.');
+});
+
+test('quem só lê também ouve os anúncios do painel da fazenda', () => {
+  const { c, DR2, falas, monta } = painelComAnuncios();
+  c.podeEditar = () => false;
+  monta({ sols: [solCat], envios: [envInf('ok', 30)], ger: [{ id: 9, solicitacao_id: 2, status: 'processando', pedido_em: minReal(2) }] });
+  c.drPainelLateral();
+  assert.strictEqual(DR2.estAnuncio, 'gerando');       // o painel é 'consulta', o anúncio segue o processo
+  DR2.info.ger = [{ id: 9, solicitacao_id: 2, status: 'pronta' }];
+  c.drPainelLateral();
+  assert.deepStrictEqual([...falas], ['Prévia pronta para conferir.']);
+});
+
+test('Início oculto (fazenda aberta) não anuncia cartões de outras fazendas', () => {
+  const { c, DR2, falas } = painelComAnuncios();
+  const sol = { fazenda: 'Pedra', geracao: { status: 'pronta' } };
+  const novos = { solicitacoes: [], desenvolvimento: [], analisar: [{ id: '1', sol }] };
+  const antes = new Map([['1', 'desenvolvimento']]);
+  DR2.cod = 10372;
+  c.driAnunciarMudancas(antes, novos);
+  assert.deepStrictEqual([...falas], []);
+  DR2.cod = null;
+  c.driAnunciarMudancas(antes, novos);
+  assert.deepStrictEqual([...falas], ['Prévia pronta para conferir: Pedra.']);
+});
+
+test('drAnunciar: anúncio mais novo cancela o quadro pendente do anterior', () => {
+  const corpo = { filhos: [], appendChild(n) { this.filhos.push(n); } };
+  const salvo = { doc: ctx.document, raf: ctx.requestAnimationFrame };
+  const filas = [];
+  ctx.requestAnimationFrame = f => filas.push(f);
+  ctx.document = {
+    body: corpo,
+    getElementById: id => corpo.filhos.find(n => n.id === id) || null,
+    createElement: () => ({ id: '', className: '', textContent: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }),
+  };
+  try {
+    ctx.drAnunciar('Gerando a prévia.');
+    ctx.drAnunciar('');                                // trocar de tela limpa a região
+    filas.forEach(f => f());
+    assert.strictEqual(corpo.filhos[0].textContent, '');
+  } finally { ctx.document = salvo.doc; ctx.requestAnimationFrame = salvo.raf; }
+});

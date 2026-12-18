@@ -674,15 +674,18 @@ function drAnunciar(texto){
     document.body.appendChild(el);
   }
   el.textContent='';
-  if(texto)requestAnimationFrame(()=>{el.textContent=texto;});
+  const v=DR.anuncioVersao=(DR.anuncioVersao||0)+1;   // um anúncio mais novo (ou o vazio) cancela o quadro pendente do anterior
+  if(texto)requestAnimationFrame(()=>{if(DR.anuncioVersao===v)el.textContent=texto;});
 }
 
 function drPainelLateral(){
   const side=document.getElementById('dr-side-corpo'),aside=document.getElementById('dr-side');if(!side)return;
   const {sol,ger}=drAtual(),doc=DR.doc,est=drEstadoPainel({doc,sol,ger,edita:podeEditar('drone'),env:drEnvioCatacao()});
   // Só anuncia quando o estado muda de verdade; trocar de fazenda ou de documento zera DR.estAnuncio e a primeira leitura é muda.
-  const fala=drTextoTransicao(DR.estAnuncio,est,!!drUltimoEnvio(DR.info.envios,'infestacao',sol&&sol.id)?.erro);
-  DR.estAnuncio=est;
+  // Quem só lê também ouve: o estado do anúncio é o do processo (edita:true), não o 'consulta' que desenha o painel.
+  const estAnuncio=drEstadoPainel({doc,sol,ger,edita:true,env:drEnvioCatacao()});
+  const fala=drTextoTransicao(DR.estAnuncio,estAnuncio,!!drUltimoEnvio(DR.info.envios,'infestacao',sol&&sol.id)?.erro);
+  DR.estAnuncio=estAnuncio;
   if(fala)drAnunciar(fala);
   // Foco (Passo 10): o redesenho põe de volta o elemento marcado com data-foco, com o cursor no mesmo lugar.
   const foco=document.activeElement,dentro=!!aside&&!!foco&&aside.contains(foco),marca=dentro?foco.dataset.foco:null,pos=dentro?foco.selectionStart:null;

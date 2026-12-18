@@ -12,10 +12,17 @@ function driColuna(sol){
 // Frase para o leitor de tela quando um cartão chega em A analisar vindo de outra coluna (null: não anuncia).
 function driTextoAnuncio(colAntes,colDepois,sol){
   if(colDepois!=='analisar'||!colAntes||colAntes===colDepois)return null;
-  const g=sol&&sol.geracao,f=sol&&sol.fazenda;
-  if(g&&g.status==='erro')return`Erro na geração: ${f}.`;
-  if(g&&g.publicacao_erro)return`Erro ao publicar: ${f}.`;
-  return`Prévia pronta para conferir: ${f}.`;
+  const g=sol&&sol.geracao,f=sol&&sol.fazenda,suf=f?`: ${f}.`:'.';
+  if(g&&g.status==='erro')return'Erro na geração'+suf;
+  if(g&&g.publicacao_erro)return'Erro ao publicar'+suf;
+  return'Prévia pronta para conferir'+suf;
+}
+// Anuncia os cartões que chegaram em A analisar, numa chamada só. Com uma fazenda aberta o Início está oculto: não fala.
+function driAnunciarMudancas(colAntes,novos){
+  if(DR.cod)return;
+  const falas=[];
+  DRI_COLUNAS.forEach(c=>novos[c].forEach(n=>{const f=driTextoAnuncio(colAntes.get(n.id),c,n.sol);if(f)falas.push(f);}));
+  if(falas.length)drAnunciar(falas.join(' '));
 }
 // Em curso = a máquina está trabalhando: geração na fila/processando ou publicação pedida e sem erro.
 function driEmCurso(g){
@@ -173,9 +180,7 @@ function driDesenhar(painel){
     });
   });
   DRI_COLUNAS.forEach(c=>{const n=sec.querySelector(`.dri-col[data-col="${c}"] .dri-n`);if(n)n.textContent=novos[c].length;});
-  const falas=[];
-  DRI_COLUNAS.forEach(c=>novos[c].forEach(n=>{const f=driTextoAnuncio(colAntes.get(n.id),c,n.sol);if(f)falas.push(f);}));
-  if(falas.length)drAnunciar(falas.join(' '));
+  driAnunciarMudancas(colAntes,novos);
   const pub=document.getElementById('dri-pub7');
   if(pub)pub.textContent='Publicadas nos últimos 7 dias: '+(painel.publicadas_7d||0);
   driFaixa(painel);
