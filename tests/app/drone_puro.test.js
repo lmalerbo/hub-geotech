@@ -1533,3 +1533,14 @@ test('assinatura das etapas muda quando o envio de infestação passa a pendente
   const igual = montarDR({ sols: [solCat], ger: [g], envios: [envInf('ok', 31)] });
   assert.strictEqual(antes.etapas, ctx.drAssinaturas(igual.info, igual.geo, 'catacao').etapas);   // o relógio não muda a parte
 });
+
+test('drPainelLateral: envio ok com só o aviso do encadeamento não anuncia falha nos arquivos', () => {
+  const { c, DR2, falas, monta } = painelComAnuncios();
+  monta({ sols: [solCat], envios: [envInf('processando', 1)], ger: [{ id: 9, solicitacao_id: 2, status: 'pronta' }] });
+  c.drPainelLateral();
+  assert.strictEqual(DR2.estAnuncio, 'lendo');
+  DR2.info.envios = [envInf('ok', 1, { erro: 'Arquivos lidos, mas a prévia não foi pedida: Existe publicação em andamento' })];
+  c.drPainelLateral();
+  assert.strictEqual(DR2.estAnuncio, 'previa');
+  assert.ok(!falas.includes('Falha ao processar os arquivos.'));
+});

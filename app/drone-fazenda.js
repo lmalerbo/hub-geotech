@@ -698,7 +698,7 @@ function drPainelLateral(){
   // Só anuncia quando o estado muda de verdade; trocar de fazenda ou de documento zera DR.estAnuncio e a primeira leitura é muda.
   // Quem só lê também ouve: o estado do anúncio é o do processo (edita:true), não o 'consulta' que desenha o painel.
   const estAnuncio=drEstadoPainel({doc,sol,ger,edita:true,env:drEnvioCatacao()});
-  const fala=drTextoTransicao(DR.estAnuncio,estAnuncio,!!drUltimoEnvio(DR.info.envios,'infestacao',sol&&sol.id)?.erro);
+  const fala=drTextoTransicao(DR.estAnuncio,estAnuncio,drUltimoEnvio(DR.info.envios,'infestacao',sol&&sol.id)?.status==='erro');
   DR.estAnuncio=estAnuncio;
   if(fala)drAnunciar(fala);
   // Foco (Passo 10): o redesenho põe de volta o elemento marcado com data-foco, com o cursor no mesmo lugar.
