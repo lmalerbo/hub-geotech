@@ -1459,3 +1459,53 @@ test('drAnunciar: anúncio mais novo cancela o quadro pendente do anterior', () 
     assert.strictEqual(corpo.filhos[0].textContent, '');
   } finally { ctx.document = salvo.doc; ctx.requestAnimationFrame = salvo.raf; }
 });
+
+// ── Correções da revisão final ──
+const gerComPedido = (extra = {}) => ({ id: 9, solicitacao_id: 2, status: 'pronta', alertas: [], resumo: { aplicacao_ha: 20 }, pedido_em: minReal(60), ...extra });
+
+test('drErroEnvioVisivel: só envio de infestação falho (ou com aviso) mais novo que a geração mostrada', () => {
+  const g = gerComPedido();
+  const falha = envInf('erro', 5, { erro: 'Arquivo sem .prj' });
+  const aviso = envInf('ok', 5, { erro: 'Arquivos lidos, mas a prévia não foi pedida: x' });
+  assert.strictEqual(ctx.drErroEnvioVisivel(falha, g).erro, 'Arquivo sem .prj');
+  assert.strictEqual(ctx.drErroEnvioVisivel(aviso, g).status, 'ok');
+  assert.strictEqual(ctx.drErroEnvioVisivel(envInf('erro', 120, { erro: 'velho' }), g), null);   // a geração é mais nova
+  assert.strictEqual(ctx.drErroEnvioVisivel(envInf('ok', 5), g), null);                          // ok sem aviso
+  assert.strictEqual(ctx.drErroEnvioVisivel(envInf('fila', 5), g), null);
+  assert.strictEqual(ctx.drErroEnvioVisivel(null, g), null);
+});
+
+test('painel da prévia da catação: arquivo novo com erro aparece acima e a prévia antiga continua', () => {
+  montarDR({ sols: [solCat], ger: [gerComPedido()], envios: [envInf('erro', 5, { erro: 'Arquivo sem .prj' })] });
+  const p = ctx.drPainel_previa();
+  assert.ok(p.corpo.includes('<div class="dr-err">Arquivo sem .prj</div>'));
+  assert.ok(p.corpo.indexOf('Arquivo sem .prj') < p.corpo.indexOf('dr-pdf'));
+  assert.ok(p.corpo.includes('dr-pdf') && /drPublicar\(9\)/.test(p.rodape));
+});
+
+test('painel da prévia da catação: aviso do encadeamento (envio ok com motivo) aparece', () => {
+  const motivo = 'Arquivos lidos, mas a prévia não foi pedida: Existe publicação em andamento';
+  montarDR({ sols: [solCat], ger: [gerComPedido()], envios: [envInf('ok', 5, { erro: motivo })] });
+  const p = ctx.drPainel_previa();
+  assert.ok(p.corpo.includes('dr-nota aviso') && p.corpo.includes(motivo));
+});
+
+test('painel da prévia: erro de envio antigo ou de outro documento não aparece', () => {
+  montarDR({ sols: [solCat], ger: [gerComPedido()], envios: [envInf('erro', 120, { erro: 'Arquivo velho' })] });
+  assert.ok(!ctx.drPainel_previa().corpo.includes('Arquivo velho'));
+  montarDR({ doc: 'normal', sols: [{ id: 1, tipo: 'normal', status: 'em_elaboracao' }], ger: [{ id: 8, solicitacao_id: 1, status: 'pronta', alertas: [], pedido_em: minReal(60) }],
+    envios: [envInf('erro', 5, { erro: 'Arquivo sem .prj', solicitacao_id: 1 })] });
+  assert.ok(!ctx.drPainel_previa().corpo.includes('Arquivo sem .prj'));
+});
+
+test('painel de erro da catação: o erro do arquivo novo vale mais que o da geração antiga', () => {
+  const ger = { id: 9, solicitacao_id: 2, status: 'erro', erro: 'Falha da geração antiga', pedido_em: minReal(60) };
+  montarDR({ sols: [solCat], ger: [ger], envios: [envInf('erro', 5, { erro: 'Arquivo sem .prj' })] });
+  const p = ctx.drPainel_erro();
+  assert.ok(p.corpo.includes('Arquivo sem .prj') && !p.corpo.includes('Falha da geração antiga'));
+  montarDR({ sols: [solCat], ger: [ger], envios: [envInf('erro', 120, { erro: 'Arquivo sem .prj' })] });   // envio mais velho que a geração
+  const q = ctx.drPainel_erro();
+  assert.ok(q.corpo.includes('Falha da geração antiga') && !q.corpo.includes('Arquivo sem .prj'));
+  montarDR({ doc: 'normal', sols: [{ id: 1, tipo: 'normal', status: 'em_elaboracao' }], ger: [{ ...ger, solicitacao_id: 1 }], envios: [envInf('erro', 5, { erro: 'Arquivo sem .prj', solicitacao_id: 1 })] });
+  assert.ok(ctx.drPainel_erro().corpo.includes('Falha da geração antiga'));
+});

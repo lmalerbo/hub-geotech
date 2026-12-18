@@ -169,6 +169,13 @@ function drEnvioTravado(e,agora){
 
 // Envio ainda andando (fila/processando) e não travado: é o que mostra "lendo os arquivos" e segura a geração manual.
 function drEnvioPendente(e,agora){return !!e&&['fila','processando'].includes(e.status)&&!drEnvioTravado(e,agora);}
+// Envio de infestação que falhou, ou foi lido mas trouxe aviso (envio ok com erro), e é mais novo que a geração
+// mostrada: é o que o analista precisa ver, senão a prévia/erro antigo parece ser do arquivo novo. Senão null.
+function drErroEnvioVisivel(env,ger){
+  if(!env||!env.erro||!['erro','ok'].includes(env.status))return null;
+  if(ger&&ger.pedido_em&&env.enviado_em&&new Date(env.enviado_em)<=new Date(ger.pedido_em))return null;
+  return env;
+}
 
 // Muda quando alguma classe ganha versão nova: aí o desenho guardado (DR.obstGeo) não vale mais.
 function drAssinaturaObst(obst){return (obst||[]).map(o=>o.classe_m+':'+o.versao).sort().join('|');}

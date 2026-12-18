@@ -540,14 +540,24 @@ function drPassosHtml(titulos,atual){
     return`<li class="${c}">${ic}${esc(t)}</li>`;}).join('');
 }
 
+// Mensagens do último envio de infestação, as mesmas em todo painel da Catação.
+// Erro: arquivos recusados. Aviso: arquivos lidos, mas a prévia não foi pedida (motivo gravado pelo agente).
+function drErroEnvioHtml(env){return env&&env.status==='erro'?`<div class="dr-err">${esc(env.erro)}</div>`:'';}
+function drAvisoEnvioHtml(env){return env&&env.status==='ok'&&env.erro?`<div class="dr-nota aviso"><span aria-hidden="true" class="ico">warning</span><span>${esc(env.erro)}</span></div>`:'';}
+// Prévia ou erro de geração na tela: só mostra a mensagem do envio quando ele é mais novo que a geração.
+function drMensagemEnvioHtml(ger){
+  if(DR.doc!=='catacao')return'';
+  const env=drErroEnvioVisivel(drEnvioCatacao(),ger);
+  return drErroEnvioHtml(env)+drAvisoEnvioHtml(env);
+}
 function drPainel_catacao(){
   const {sol}=drAtual(),env=drEnvioCatacao(),card=drCartao(sol),enviado=!!env&&env.status==='ok';
   const cam=drCamadasEnvio(env);
   const quem=sol?`<p class="dr-msg-l">Solicitação aberta${card?.solicitante?' por '+esc(card.solicitante):''} · ${esc(drQuando(sol.criado_em))}</p>`:'';
-  const erroEnv=env&&env.status==='erro'?`<div class="dr-err">${esc(env.erro)}</div>`:'';
+  const erroEnv=drErroEnvioHtml(env);
   // Leitura boa mas a prévia não saiu (motivo gravado pelo agente) ou ainda não foi pedida: mostra o que houve e deixa pedir à mão.
   const lido=enviado?`${drLinhaResumo('Arquivos lidos',`${drPlural(cam.length,'camada','camadas')} · ${drQuando(env.enviado_em)}`)}`
-    +(env.erro?`<div class="dr-nota aviso"><span aria-hidden="true" class="ico">warning</span><span>${esc(env.erro)}</span></div>`:''):'';
+    +drAvisoEnvioHtml(env):'';
   const pode=drPodeGerarManual(sol,env);
   return{sobre:'Nova Catação',titulo:`Catação · Rev${drRevProx('catacao')}`,
     corpo:`<p class="dr-msg-l">Um levantamento novo substitui a Catação inteira.</p>${quem}${erroEnv}
@@ -603,7 +613,7 @@ function drPainel_previa(){
       +'<div class="dr-nota"><span aria-hidden="true" class="ico">info</span><span>Os alertas não impedem publicar.</span></div>'
     :'<p class="dr-msg-l">Sem alertas.</p>';
   return{sobre:`Prévia · ${drNomeDoc(doc)} Rev${drRevProx(doc)}`,titulo:'Confira antes de publicar',
-    corpo:`<button type="button" class="drp-capa" id="dr-pdf" onclick="drPrevAbrir()" title="Abrir a prévia" aria-label="Abrir a prévia"></button>`
+    corpo:drMensagemEnvioHtml(ger)+`<button type="button" class="drp-capa" id="dr-pdf" onclick="drPrevAbrir()" title="Abrir a prévia" aria-label="Abrir a prévia"></button>`
       +indic+(doc==='normal'&&ger.escopo?drLinhaResumo('Sai do projeto',(ger.escopo.remover||[]).join(', ')||'nenhum'):'')+origem+alertas
       +(ger.publicacao_erro?`<div class="dr-err">Falha ao publicar: ${esc(ger.publicacao_erro)}</div>`:'')
       +`<label class="dr-campo">Motivo da revisão${obrig?' (obrigatório)':''}<input class="dr-mot-painel" data-foco="motivo"${obrig?' aria-required="true"':''} value="${esc(DRP.motivo[ger.id]||'')}" oninput="DRP.motivo[${Number(ger.id)}]=this.value;drAtualizarPublicar()"></label>`
@@ -648,7 +658,7 @@ function drPainel_publicando(){
 function drPainel_erro(){
   const {ger}=drAtual();
   return{sobre:`${drNomeDoc(DR.doc)} · Rev${drRevProx(DR.doc)}`,titulo:'Erro na geração',
-    corpo:`<div class="dr-erro-caixa">${esc(ger.erro)}</div>`,
+    corpo:drMensagemEnvioHtml(ger)||`<div class="dr-erro-caixa">${esc(ger.erro)}</div>`,
     rodape:DR.doc==='normal'
       ?`<button class="dr-btn" onclick="drCorrigirErro()"><span aria-hidden="true" class="ico">edit</span> Corrigir e gerar de novo</button>`
       :`<button class="dr-btn" onclick="drEnviar('infestacao')"><span aria-hidden="true" class="ico">upload_file</span> Enviar outros arquivos</button>
