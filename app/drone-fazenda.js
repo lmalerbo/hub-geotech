@@ -544,6 +544,10 @@ function drPassosHtml(titulos,atual){
 // Erro: arquivos recusados. Aviso: arquivos lidos, mas a prévia não foi pedida (motivo gravado pelo agente).
 function drErroEnvioHtml(env){return env&&env.status==='erro'?`<div class="dr-err">${esc(env.erro)}</div>`:'';}
 function drAvisoEnvioHtml(env){return env&&env.status==='ok'&&env.erro?`<div class="dr-nota aviso"><span aria-hidden="true" class="ico">warning</span><span>${esc(env.erro)}</span></div>`:'';}
+// Envio em fila/processando há mais de 2 h: o painel volta à área de soltar, mas diz o que aconteceu com o envio.
+function drTravadoEnvioHtml(env){
+  return drEnvioTravado(env,new Date())?`<div class="dr-err">O envio dos arquivos parou: enviados às ${esc(drHora(env.enviado_em))}, o agente não os leu em mais de ${DR_ENVIO_TRAVA_H} h. Envie de novo.</div>`:'';
+}
 // Prévia ou erro de geração na tela: só mostra a mensagem do envio quando ele é mais novo que a geração.
 function drMensagemEnvioHtml(ger){
   if(DR.doc!=='catacao')return'';
@@ -554,7 +558,7 @@ function drPainel_catacao(){
   const {sol}=drAtual(),env=drEnvioCatacao(),card=drCartao(sol),enviado=!!env&&env.status==='ok';
   const cam=drCamadasEnvio(env);
   const quem=sol?`<p class="dr-msg-l">Solicitação aberta${card?.solicitante?' por '+esc(card.solicitante):''} · ${esc(drQuando(sol.criado_em))}</p>`:'';
-  const erroEnv=drErroEnvioHtml(env);
+  const erroEnv=drErroEnvioHtml(env)+drTravadoEnvioHtml(env);
   // Leitura boa mas a prévia não saiu (motivo gravado pelo agente) ou ainda não foi pedida: mostra o que houve e deixa pedir à mão.
   const lido=enviado?`${drLinhaResumo('Arquivos lidos',`${drPlural(cam.length,'camada','camadas')} · ${drQuando(env.enviado_em)}`)}`
     +drAvisoEnvioHtml(env):'';

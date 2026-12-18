@@ -1509,3 +1509,16 @@ test('painel de erro da catação: o erro do arquivo novo vale mais que o da ger
   montarDR({ doc: 'normal', sols: [{ id: 1, tipo: 'normal', status: 'em_elaboracao' }], ger: [{ ...ger, solicitacao_id: 1 }], envios: [envInf('erro', 5, { erro: 'Arquivo sem .prj', solicitacao_id: 1 })] });
   assert.ok(ctx.drPainel_erro().corpo.includes('Falha da geração antiga'));
 });
+
+test('painel da catação: envio travado há mais de 2 h diz que o envio parou', () => {
+  montarDR({ sols: [solCat], envios: [envInf('fila', 180)] });
+  const p = ctx.drPainel_catacao();
+  assert.ok(p.corpo.includes('O envio dos arquivos parou'));
+  assert.ok(p.corpo.includes('mais de 2 h'));
+  assert.ok(p.corpo.indexOf('O envio dos arquivos parou') < p.corpo.indexOf('dr-solta'));
+  assert.ok(p.corpo.includes('dr-solta'));
+  montarDR({ sols: [solCat], envios: [envInf('fila', 5)] });
+  assert.ok(!ctx.drPainel_catacao().corpo.includes('parou'));
+  montarDR({ sols: [solCat], envios: [envInf('ok', 180)] });
+  assert.ok(!ctx.drPainel_catacao().corpo.includes('parou'));
+});
