@@ -18,6 +18,31 @@ def _base(talhoes) -> dict:
     return {int(t['TALHAO']): make_valid(t.geometry) for _, t in talhoes.iterrows()}
 
 
+def uniao_do_ajuste(ajuste: list):
+    """Retorna a união das geometrias de ajuste validadas, ou None se lista vazia."""
+    if not ajuste:
+        return None
+    return unary_union([make_valid(g) for g in ajuste])
+
+
+def recorte_do_shape(shape, talhao):
+    """Recorta o shape no talhão e retorna apenas polígonos válidos."""
+    return so_poligonos(make_valid(shape.intersection(talhao)))
+
+
+def talhoes_cobertos(ajuste: list, talhoes) -> list:
+    """Retorna, em ordem crescente, os números dos talhões cobertos pelo ajuste (área ≥ MINIMO_M2)."""
+    shape = uniao_do_ajuste(ajuste)
+    if shape is None:
+        return []
+    base = _base(talhoes)
+    cobertos = []
+    for n, geom in base.items():
+        if recorte_do_shape(shape, geom).area >= MINIMO_M2:
+            cobertos.append(n)
+    return sorted(cobertos)
+
+
 def dividir_por_talhao(area, talhoes, origem, desde_rev) -> dict:
     itens = {}
     for n, g in _base(talhoes).items():
@@ -41,14 +66,14 @@ def montar_normal(vigentes, escopo, talhoes, buffers, ajuste, nova_rev, avisos=N
     if nao_estavam and avisos is not None:
         avisos.append('Talhões marcados para remover que não estavam no projeto: '
                       + ', '.join(map(str, nao_estavam)) + '.')
-    shape = unary_union([make_valid(g) for g in ajuste]) if ajuste else None
+    shape = uniao_do_ajuste(ajuste)
     vazios, tomados = [], []
     for i in incluir:
         n, fonte = int(i['talhao']), i.get('fonte', 'sistema')
         if fonte == 'shape':
             if shape is None:
                 raise ErroGeracao('Há talhões em "subir shape", mas nenhum shape de ajuste foi enviado.')
-            p = so_poligonos(make_valid(shape.intersection(base[n])))
+            p = recorte_do_shape(shape, base[n])
         else:
             p = so_poligonos(make_valid(base[n].difference(buffers)))
         if p.area < MINIMO_M2:

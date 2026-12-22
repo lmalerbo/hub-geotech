@@ -3,7 +3,7 @@ import pytest
 from shapely.geometry import Point, Polygon, box
 
 from drone.erros import ErroGeracao
-from drone.montagem import (cobertura, dividir_por_talhao, fora_da_base, itens_para_json, montar_normal, uniao)
+from drone.montagem import (cobertura, dividir_por_talhao, fora_da_base, itens_para_json, montar_normal, talhoes_cobertos, uniao)
 
 
 @pytest.fixture
@@ -102,3 +102,31 @@ def test_remover_talhao_que_nao_esta_no_projeto_avisa(base):
     itens = montar_normal(vig, {'incluir': [], 'remover': [2]}, base, Polygon(), [], 1, avisos=avisos)
     assert sorted(itens) == [1]
     assert any('2' in a and 'não estavam' in a for a in avisos)
+
+
+def test_cobertos_so_o_talhao_tocado(base):
+    assert talhoes_cobertos([box(10, 10, 90, 90)], base) == [1]
+
+
+def test_cobertos_varias_feicoes(base):
+    assert talhoes_cobertos([box(10, 10, 50, 50), box(210, 10, 290, 90)], base) == [1, 3]
+
+
+def test_lasca_abaixo_de_1m2_nao_cobre(base):
+    # 0.5 m² no talhão 2 — abaixo de 1 m²
+    assert talhoes_cobertos([box(0, 0, 100.005, 100)], base) == [1]
+    # 2 m² no talhão 2 — acima de 1 m²
+    assert talhoes_cobertos([box(0, 0, 100.02, 100)], base) == [1, 2]
+
+
+def test_sem_ajuste_nada_coberto(base):
+    assert talhoes_cobertos([], base) == []
+
+
+def test_cobertura_e_geracao_concordam(base):
+    ajuste = [box(0, 0, 100.005, 100)]
+    with pytest.raises(ErroGeracao, match=r'não cobre os talhões 2'):
+        montar_normal({}, {'incluir': [{'talhao': 1, 'fonte': 'shape', 'envio_id': 7},
+                                        {'talhao': 2, 'fonte': 'shape', 'envio_id': 7}]},
+                      base, Polygon(), ajuste, 0)
+    assert 2 not in talhoes_cobertos(ajuste, base)
