@@ -112,7 +112,7 @@ grant execute on function hub.drone_encadear_geracao(bigint) to service_role;
 -- redefine estas duas funções), só com a checagem nova.
 create or replace function hub.drone_pedir_geracao(p_solicitacao_id bigint, p_escopo jsonb default null)
 returns bigint language plpgsql security definer set search_path = hub as $$
-declare v_sol hub.drone_solicitacoes; v_id bigint; v_inf bigint; v_ruins int[];
+declare v_sol hub.drone_solicitacoes; v_id bigint; v_inf bigint; v_ruins int[]; v_it jsonb; v_env hub.drone_envios;
 begin
   if not hub.pode_editar('drone') then
     raise exception 'Sem permissão para gerar projetos de drone';
@@ -153,12 +153,25 @@ begin
     if v_ruins is not null then
       raise exception 'Talhões que não existem na Base de hoje: %', v_ruins;
     end if;
-    if exists (select 1 from jsonb_array_elements(coalesce(p_escopo->'incluir', '[]')) e
-                where e->>'fonte' = 'shape' and not exists (
-                  select 1 from hub.drone_envios v where v.id = (e->>'envio_id')::bigint
-                     and v.cod_faz = v_sol.cod_faz and v.tipo = 'ajuste' and v.status = 'ok')) then
-      raise exception 'O shape de ajuste ainda não foi processado (ou é de outra fazenda)';
-    end if;
+    -- Cada talhão vindo de shape precisa de um envio de ajuste desta fazenda já lido; a mensagem diz o que falta.
+    for v_it in select e from jsonb_array_elements(coalesce(p_escopo->'incluir', '[]')) e where e->>'fonte' = 'shape' loop
+      if nullif(v_it->>'envio_id', '') is null then
+        raise exception 'Envie o shape de ajuste antes de gerar.';
+      end if;
+      select * into v_env from hub.drone_envios where id = (v_it->>'envio_id')::bigint;
+      if v_env.id is null or v_env.cod_faz <> v_sol.cod_faz or v_env.tipo <> 'ajuste' then
+        raise exception 'O shape de ajuste não é desta fazenda. Envie o shape da fazenda %.', v_sol.cod_faz;
+      end if;
+      if v_env.status in ('fila', 'processando') then
+        raise exception 'O shape de ajuste ainda está sendo lido. Espere a leitura terminar.';
+      end if;
+      if v_env.status = 'erro' then
+        if v_env.erro is null then
+          raise exception 'O shape de ajuste deu erro. Envie outro.';
+        end if;
+        raise exception 'O shape de ajuste deu erro: %. Envie outro.', v_env.erro;
+      end if;
+    end loop;
   else
     select id into v_inf from hub.drone_infestacoes where solicitacao_id = v_sol.id order by id desc limit 1;
     if v_inf is null then

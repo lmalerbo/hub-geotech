@@ -1,6 +1,7 @@
 """Catação em um passo, parte do banco (spec 2026-12-10-catacao-um-passo-design.md, seção Banco):
 marca `gerar_ao_terminar` no envio e `hub.drone_encadear_geracao`, que o agente chama depois de ler a
 infestação. Roda num Postgres temporário com a cadeia inteira de migrações (stub de PostGIS)."""
+import json
 from pathlib import Path
 
 import pytest
@@ -278,6 +279,83 @@ def test_encadear_nao_descarta_publicacao_recem_pedida(banco_drone):
     chegue entre a checagem `exists` e o `update` (corrida que um teste sequencial não reproduz)."""
     corpo = banco_drone.execute("select pg_get_functiondef('hub.drone_encadear_geracao(bigint)'::regprocedure)").fetchone()[0]
     assert 'not (g.publicar_pedido_em is not null and g.publicacao_erro is null)' in corpo
+
+
+# ── Normal: o shape de ajuste tem mensagem própria para cada situação ────────
+
+def solicitacao_normal(con, cod, uid):
+    """Solicitação Normal aberta, com o talhão 3 na Base de hoje -> sol_id."""
+    con.execute("insert into hub.talhao_geom (cod_faz, talhao_num, geom, area_ha) values (%s, 3, 'x', 10) "
+                "on conflict do nothing", (cod,))
+    return con.execute("insert into hub.drone_solicitacoes (cod_faz, tipo, origem, solicitante_id) "
+                       "values (%s, 'normal', 'formulario', %s) returning id", (cod, uid)).fetchone()[0]
+
+
+def envio_ajuste(con, cod, uid, status='ok', erro=None, tipo='ajuste'):
+    return con.execute("insert into hub.drone_envios (cod_faz, tipo, arquivos, status, erro, enviado_por) "
+                       "values (%s, %s, %s, %s, %s, %s) returning id",
+                       (cod, tipo, [f'{cod}/aj.shp'], status, erro, uid)).fetchone()[0]
+
+
+def pedir_com_shape(con, uid, sol, envio):
+    item = {'talhao': 3, 'fonte': 'shape'}
+    if envio is not None:
+        item['envio_id'] = envio
+    return como_editor(con, uid, 'select hub.drone_pedir_geracao(%s, %s::jsonb)',
+                       (sol, json.dumps({'incluir': [item], 'remover': []})))
+
+
+def test_shape_sem_envio_pede_para_enviar(banco_drone):
+    con = banco_drone
+    cod, uid, _ = cenario(con)
+    r = pedir_com_shape(con, uid, solicitacao_normal(con, cod, uid), None)
+    assert r == ('ERRO', 'Envie o shape de ajuste antes de gerar.'), r
+
+
+def test_shape_de_outra_fazenda_diz_qual_fazenda(banco_drone):
+    con = banco_drone
+    cod, uid, _ = cenario(con)
+    outra, _, _ = cenario(con)
+    env = envio_ajuste(con, outra, uid)
+    r = pedir_com_shape(con, uid, solicitacao_normal(con, cod, uid), env)
+    assert r == ('ERRO', f'O shape de ajuste não é desta fazenda. Envie o shape da fazenda {cod}.'), r
+
+
+def test_shape_de_envio_inexistente_ou_de_outro_tipo_nao_e_desta_fazenda(banco_drone):
+    con = banco_drone
+    cod, uid, _ = cenario(con)
+    sol = solicitacao_normal(con, cod, uid)
+    esperado = ('ERRO', f'O shape de ajuste não é desta fazenda. Envie o shape da fazenda {cod}.')
+    assert pedir_com_shape(con, uid, sol, 999999999) == esperado
+    assert pedir_com_shape(con, uid, sol, envio_ajuste(con, cod, uid, tipo='infestacao')) == esperado
+
+
+@pytest.mark.parametrize('status', ['fila', 'processando'])
+def test_shape_ainda_sendo_lido_pede_para_esperar(banco_drone, status):
+    con = banco_drone
+    cod, uid, _ = cenario(con)
+    env = envio_ajuste(con, cod, uid, status=status)
+    r = pedir_com_shape(con, uid, solicitacao_normal(con, cod, uid), env)
+    assert r == ('ERRO', 'O shape de ajuste ainda está sendo lido. Espere a leitura terminar.'), r
+
+
+def test_shape_com_erro_mostra_o_erro_do_envio(banco_drone):
+    con = banco_drone
+    cod, uid, _ = cenario(con)
+    sol = solicitacao_normal(con, cod, uid)
+    r = pedir_com_shape(con, uid, sol, envio_ajuste(con, cod, uid, status='erro', erro='Arquivo sem .prj'))
+    assert r == ('ERRO', 'O shape de ajuste deu erro: Arquivo sem .prj. Envie outro.'), r
+    r = pedir_com_shape(con, uid, sol, envio_ajuste(con, cod, uid, status='erro'))
+    assert r == ('ERRO', 'O shape de ajuste deu erro. Envie outro.'), r
+
+
+def test_shape_ok_da_mesma_fazenda_gera(banco_drone):
+    con = banco_drone
+    cod, uid, _ = cenario(con)
+    sol = solicitacao_normal(con, cod, uid)
+    r = pedir_com_shape(con, uid, sol, envio_ajuste(con, cod, uid))
+    assert r[0] != 'ERRO', r
+    assert abertas(con, sol) == 1
 
 
 # ── a volta ───────────────────────────────────────────────────────────────────
