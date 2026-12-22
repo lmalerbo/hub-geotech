@@ -1600,3 +1600,66 @@ test('painel de montagem sem shape: botão segue só o número de talhões', () 
   assert.doesNotMatch(p.rodape, /disabled/);
   assert.doesNotMatch(p.rodape, /role="status"/);
 });
+
+// ── Normal em lote: regras puras de Todos, Fonte de todos e talhões não cobertos ──
+
+const geoTeste = { features: [
+  { properties: { camada: 'talhao', talhao: 1, status: 'sem_projeto', area_ha: 1 } },
+  { properties: { camada: 'talhao', talhao: 2, status: 'com_projeto', area_ha: 2 } },
+  { properties: { camada: 'talhao', talhao: 3, status: 'com_projeto', area_ha: 3 } },
+  { properties: { camada: 'talhao', talhao: 9, status: 'fora_da_base', area_ha: 9 } },
+  { properties: { camada: 'obstaculo' } }
+]};
+
+test('Todos: inclui a Base inteira, mantém a fonte, tira de Remover só o que entrou', () => {
+  const sel = new Map([[2, 'shape']]);
+  const rem = new Set([3, 9]);
+  const selOrig = new Map(sel);
+  const remOrig = new Set(rem);
+  const r = ctx.drTodosTalhoes(geoTeste, sel, rem);
+  assert.deepStrictEqual([...r.sel].map(e => [...e]).sort((a, b) => a[0] - b[0]), [[1, 'sistema'], [2, 'shape'], [3, 'sistema']]);
+  assert.deepStrictEqual([...r.rem].sort((a, b) => a - b), [9]);
+  assert.deepStrictEqual([...sel], [...selOrig]);
+  assert.deepStrictEqual([...rem], [...remOrig]);
+});
+
+test('Fonte de todos: comum, misturada ou vazia', () => {
+  assert.strictEqual(ctx.drFonteDeTodos(new Map([[1, 'shape'], [2, 'shape']])), 'shape');
+  assert.strictEqual(ctx.drFonteDeTodos(new Map([[1, 'sistema'], [2, 'shape']])), null);
+  assert.strictEqual(ctx.drFonteDeTodos(new Map()), null);
+});
+
+test('não cobertos: só com envio ok e lista', () => {
+  const sel = new Map([[3, 'shape'], [2, 'shape'], [1, 'sistema']]);
+  assert.deepStrictEqual([...ctx.drNaoCobertos(sel, null)], []);
+  assert.deepStrictEqual([...ctx.drNaoCobertos(sel, { status: 'fila', talhoes_cobertos: [1] })], []);
+  assert.deepStrictEqual([...ctx.drNaoCobertos(sel, { status: 'ok', talhoes_cobertos: null })], []);
+  assert.deepStrictEqual([...ctx.drNaoCobertos(sel, { status: 'ok', talhoes_cobertos: [2] })], [3]);
+  assert.deepStrictEqual([...ctx.drNaoCobertos(sel, { status: 'ok', talhoes_cobertos: [] })], [2, 3]);
+});
+
+test('não cobertos acompanham a seleção', () => {
+  const sel = new Map([[3, 'sistema'], [2, 'shape']]);
+  assert.deepStrictEqual([...ctx.drNaoCobertos(sel, { status: 'ok', talhoes_cobertos: [2] })], []);
+});
+
+test('resolver não cobertos: tirar manda o com projeto para Remover', () => {
+  const props = new Map([[1, { status: 'sem_projeto' }], [2, { status: 'com_projeto' }]]);
+  const sel = new Map([[1, 'shape'], [2, 'shape'], [3, 'shape']]);
+  const rem = new Set([9]);
+  const rTirar = ctx.drResolverNaoCobertos(sel, rem, [1, 2], props, 'tirar');
+  assert.deepStrictEqual([...rTirar.sel].map(e => [...e]).sort((a, b) => a[0] - b[0]), [[3, 'shape']]);
+  assert.deepStrictEqual([...rTirar.rem].sort((a, b) => a - b), [2, 9]);
+  const rManter = ctx.drResolverNaoCobertos(sel, rem, [1, 2], props, 'manter');
+  assert.deepStrictEqual([...rManter.sel].map(e => [...e]).sort((a, b) => a[0] - b[0]), [[3, 'shape']]);
+  assert.deepStrictEqual([...rManter.rem].sort((a, b) => a - b), [9]);
+  assert.deepStrictEqual([...sel].map(e => [...e]), [[1, 'shape'], [2, 'shape'], [3, 'shape']]);
+  assert.deepStrictEqual([...rem], [9]);
+});
+
+test('drBloqueioShape: não cobertos travam só com o envio ok', () => {
+  assert.strictEqual(ctx.drBloqueioShape([3], { status: 'ok' }, [3]), 'Resolva os talhões que o shape não cobre.');
+  assert.strictEqual(ctx.drBloqueioShape([3], { status: 'fila' }, [3]), 'Aguardando a leitura do shape de ajuste…');
+  assert.strictEqual(ctx.drBloqueioShape([3], { status: 'ok' }, []), null);
+  assert.strictEqual(ctx.drBloqueioShape([3], { status: 'ok' }), null);
+});

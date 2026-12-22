@@ -157,12 +157,65 @@ function drRotuloShape(envio){
 
 // Por que "Gerar prévia" (Normal) ainda não pode ser usado por causa do shape de ajuste; null = pode.
 // talhoesShape: talhões marcados com fonte shape; ev: o envio de ajuste (null se não há).
-function drBloqueioShape(talhoesShape,ev){
+function drBloqueioShape(talhoesShape,ev,naoCobertos=[]){
   if(!talhoesShape||!talhoesShape.length)return null;
   if(!ev)return'Envie o shape de ajuste para gerar a prévia.';
   if(ev.status==='erro')return'O shape de ajuste deu erro. Envie outro para gerar a prévia.';
-  if(ev.status==='ok')return null;
+  if(ev.status==='ok'){
+    if(naoCobertos.length)return'Resolva os talhões que o shape não cobre.';
+    return null;
+  }
   return'Aguardando a leitura do shape de ajuste…';
+}
+
+// Todos os talhões da Base (sem_projeto + com_projeto) entram na seleção.
+// Quem já estava mantém a fonte; novos entram como 'sistema'.
+// rem perde os talhões que entraram em sel.
+function drTodosTalhoes(geo,sel,rem){
+  const talhoes=(geo.features||[]).filter(f=>f.properties.camada==='talhao'&&['sem_projeto','com_projeto'].includes(f.properties.status));
+  const novaSel=new Map(sel);
+  for(const f of talhoes){
+    const n=f.properties.talhao;
+    if(!novaSel.has(n))novaSel.set(n,'sistema');
+  }
+  const novaRem=new Set(rem);
+  for(const n of novaSel.keys())novaRem.delete(n);
+  return{sel:novaSel,rem:novaRem};
+}
+
+// Devolve 'sistema' se todos são sistema, 'shape' se todos são shape, null se vazio ou misturado.
+function drFonteDeTodos(sel){
+  if(!sel.size)return null;
+  let fonte=null;
+  for(const f of sel.values()){
+    if(fonte===null)fonte=f;
+    else if(fonte!==f)return null;
+  }
+  return fonte;
+}
+
+// Talhões de sel com fonte 'shape' que não estão em ev.talhoes_cobertos.
+// Só vale se ev.status==='ok' e talhoes_cobertos for array; senão [].
+function drNaoCobertos(sel,ev){
+  if(!ev||ev.status!=='ok'||!Array.isArray(ev.talhoes_cobertos))return[];
+  const cobertos=new Set(ev.talhoes_cobertos);
+  const nao=[];
+  for(const [n,f] of sel)if(f==='shape'&&!cobertos.has(n))nao.push(n);
+  return nao.sort((a,b)=>a-b);
+}
+
+// Remove 'nao' de sel; com 'tirar', os de status 'com_projeto' vão para rem.
+function drResolverNaoCobertos(sel,rem,nao,props,acao){
+  const novaSel=new Map(sel);
+  const novaRem=new Set(rem);
+  for(const n of nao)novaSel.delete(n);
+  if(acao==='tirar'){
+    for(const n of nao){
+      const p=props.get(n);
+      if(p?.status==='com_projeto')novaRem.add(n);
+    }
+  }
+  return{sel:novaSel,rem:novaRem};
 }
 
 // Envios vêm do mais novo para o mais antigo: o primeiro do tipo é o que vale.
