@@ -221,7 +221,7 @@ function droRodape(){
     return;
   }
   const p=drPlanoEnvio(DRO.grupos,DRO.escolhas),n=DRO.grupos.length,lendo=DRO.lendo>0;
-  const texto=lendo?'Abrindo os arquivos…':p.pronto?p.resumo:(n?p.motivo:'Nenhuma camada ainda: arraste ou escolha os arquivos.');
+  const texto=lendo?'Abrindo os arquivos…':p.pronto?p.resumo:(n?(drResumoPendencias(DRO.grupos,DRO.escolhas)||p.motivo):'Nenhuma camada ainda: arraste ou escolha os arquivos.');
   const rot=DRO.enviando?'Enviando…':lendo?'Lendo arquivos…':p.pronto?`<span aria-hidden="true" class="ico">upload</span>Enviar ${n} camada${n>1?'s':''}`
     :!n?'Escolha arquivos':p.motivo.startsWith('Escolha a classe')?'Escolha a classe de todas':'Corrija para enviar';
   // esc-ok

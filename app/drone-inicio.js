@@ -4,9 +4,44 @@
 function driColuna(sol){
   const g=sol&&sol.geracao;
   if(!g)return'solicitacoes';
-  if(['fila','processando','erro'].includes(g.status))return'desenvolvimento';
-  if(g.status==='pronta')return g.publicar_pedido_em||g.publicacao_erro?'desenvolvimento':'analisar';
+  if(g.status==='erro')return'analisar';
+  if(g.status==='fila'||g.status==='processando')return'desenvolvimento';
+  if(g.status==='pronta')return g.publicar_pedido_em&&!g.publicacao_erro?'desenvolvimento':'analisar';
   return'solicitacoes';
+}
+// Frase para o leitor de tela quando um cartão chega em A analisar vindo de outra coluna (null: não anuncia).
+function driTextoAnuncio(colAntes,colDepois,sol){
+  if(colDepois!=='analisar'||!colAntes||colAntes===colDepois)return null;
+  const g=sol&&sol.geracao,f=sol&&sol.fazenda,suf=f?`: ${f}.`:'.';
+  if(g&&g.status==='erro')return'Erro na geração'+suf;
+  if(g&&g.publicacao_erro)return'Erro ao publicar'+suf;
+  return'Prévia pronta para conferir'+suf;
+}
+// Anuncia os cartões que chegaram em A analisar, numa chamada só. Com uma fazenda aberta o Início está oculto: não fala.
+function driAnunciarMudancas(colAntes,novos){
+  if(DR.cod)return;
+  const falas=[];
+  DRI_COLUNAS.forEach(c=>novos[c].forEach(n=>{const f=driTextoAnuncio(colAntes.get(n.id),c,n.sol);if(f)falas.push(f);}));
+  if(falas.length)drAnunciar(falas.join(' '));
+}
+// Em curso = a máquina está trabalhando: geração na fila/processando ou publicação pedida e sem erro.
+function driEmCurso(g){
+  if(!g)return false;
+  if(g.status==='fila'||g.status==='processando')return true;
+  return g.status==='pronta'&&!!g.publicar_pedido_em&&!g.publicacao_erro;
+}
+// Ordem de A analisar: erros primeiro; em cada grupo, o mais recente no topo.
+function driCompararAnalisar(a,b){
+  const erro=x=>{const s=driSituacao(x);return s&&s.cls==='erro'?0:1;};
+  const t=x=>Date.parse(x.geracao&&x.geracao.concluido_em)||0;
+  return erro(a)-erro(b)||t(b)-t(a);
+}
+// Texto da ação que fecha o cartão de A analisar (o cartão inteiro abre a fazenda; isto só diz o que vai acontecer).
+function driRotuloAcao(sol,editor){
+  if(driColuna(sol)!=='analisar')return'';
+  if(!editor)return'Ver detalhes →';
+  const sit=driSituacao(sol);
+  return sit&&sit.cls==='erro'?'Abrir para corrigir →':'Conferir →';
 }
 function driSituacao(sol){
   const g=sol.geracao;
@@ -48,8 +83,7 @@ function driAndamento(painel){
   return!!(painel&&(painel.solicitacoes||[]).some(x=>{
     const g=x.geracao;
     if(!g)return false;
-    if(g.status==='fila'||g.status==='processando')return true;
-    return g.status==='pronta'&&!!g.publicar_pedido_em&&!g.publicacao_erro;
+    return driEmCurso(g);
   }));
 }
 function driAtencaoItens(painel,chave){
@@ -63,19 +97,19 @@ function driCartaoHtml(sol,opts){
   const col=driColuna(sol), sit=driSituacao(sol);
   const tipo=sol.tipo==='catacao'?'catacao':'normal';
   const cod=Number(sol.cod_faz);
-  const emCurso=!!g&&(g.status==='fila'||g.status==='processando');
+  const emCurso=driEmCurso(g), rotulo=driRotuloAcao(sol,!!o.editor);
   let pe='';
   if(col==='solicitacoes'){
     const dt=sol.data_desejada?'para '+new Date(sol.data_desejada+'T12:00').toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}):'sem data';
     pe=`<div class="dri-pe"><span>${esc(sol.solicitante||'')} · <span data-quando="${esc(sol.criado_em)}">${esc(driQuando(sol.criado_em,agora))}</span></span><span>${esc(dt)}</span></div>`;
   }else if(col==='desenvolvimento'&&emCurso){
-    pe=`<div class="dri-pe"><span></span><span data-desde="${esc(sol.geracao.pedido_em||sol.pedido_em||'')}">${esc(driDesde(sol.geracao.pedido_em||sol.pedido_em,agora))}</span></div>`;
-  }else if(col==='analisar'){
-    const conf=o.editor?`<button class="dri-conferir" onclick="event.stopPropagation();driAbrirFazenda(${cod},'${tipo}')">Conferir</button>`:'';
-    pe=`<div class="dri-pe"><span>gerada há <span data-desde="${esc(g.concluido_em)}">${esc(driDesde(g.concluido_em,agora))}</span></span>${conf}</div>`;
+    const desde=g.publicar_pedido_em||g.pedido_em||sol.pedido_em||'';
+    pe=`<div class="dri-pe"><span></span><span data-desde="${esc(desde)}">${esc(driDesde(desde,agora))}</span></div>`;
+  }else if(col==='analisar'&&!(sit&&sit.cls==='erro')){
+    pe=`<div class="dri-pe"><span>gerada há <span data-desde="${esc(g.concluido_em)}">${esc(driDesde(g.concluido_em,agora))}</span></span><span class="dri-acao">${esc(rotulo)}</span></div>`;
   }
   const situ=sit?`<div class="dri-sit${sit.cls?' dri-'+sit.cls:''}">${sit.ico?`<span aria-hidden="true" class="ico">${sit.ico}</span>`:''}<span>${esc(sit.txt)}</span></div>`:'';
-  const trilho=emCurso?'<div class="dri-trilho"><i></i></div>':sit&&sit.cls==='erro'?'<div class="dri-acao">Abrir para corrigir →</div>':'';
+  const trilho=emCurso?'<div class="dri-trilho"><i></i></div>':sit&&sit.cls==='erro'?`<div class="dri-acao">${esc(rotulo)}</div>`:'';
   return`<div class="dri-card${sit&&sit.cls==='erro'?' erro':''}" role="button" tabindex="0" data-id="${esc(sol.id)}" data-cod="${cod}" data-tipo="${tipo}" onclick="driAbrirFazenda(${cod},'${tipo}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
     <div class="dri-l1"><span class="dr-cod">${cod}</span><b>${esc(sol.fazenda)}</b><span class="dri-tipo dri-${tipo==='catacao'?'C':'N'}">${tipo==='catacao'?'Catação':'Normal'}</span></div>
     ${situ}${trilho}${pe}
@@ -117,12 +151,15 @@ function driDesenhar(painel){
   g.solicitacoes.sort((a,b)=>t(a.criado_em)-t(b.criado_em));
   const pedido=s=>(s.geracao&&s.geracao.pedido_em)||s.pedido_em;
   g.desenvolvimento.sort((a,b)=>t(pedido(a))-t(pedido(b)));
-  g.analisar.sort((a,b)=>t(b.geracao.concluido_em)-t(a.geracao.concluido_em));
+  g.analisar.sort(driCompararAnalisar);
   const porId=new Map(), novos={};
   DRI_COLUNAS.forEach(c=>{
     novos[c]=g[c].map(s=>{const n={id:String(s.id),ass:JSON.stringify(s)+'|'+editor,sol:s};porId.set(n.id,n);return n;});
   });
   const cartao=(lista,id)=>[...lista.children].find(el=>el.dataset.id===id);
+  // Coluna de cada cartão antes do redesenho, para anunciar quem chegou em A analisar.
+  const colAntes=new Map();
+  sec.querySelectorAll('.dri-card').forEach(el=>{const c=el.closest('.dri-col');if(c)colAntes.set(el.dataset.id,c.dataset.col);});
   Mo.mover(sec,()=>{
     DRI_COLUNAS.forEach(c=>{
       const lista=sec.querySelector(`.dri-col[data-col="${c}"] .dri-lista`);
@@ -143,6 +180,7 @@ function driDesenhar(painel){
     });
   });
   DRI_COLUNAS.forEach(c=>{const n=sec.querySelector(`.dri-col[data-col="${c}"] .dri-n`);if(n)n.textContent=novos[c].length;});
+  driAnunciarMudancas(colAntes,novos);
   const pub=document.getElementById('dri-pub7');
   if(pub)pub.textContent='Publicadas nos últimos 7 dias: '+(painel.publicadas_7d||0);
   driFaixa(painel);
@@ -209,6 +247,7 @@ async function droneIniciar(){
     <div id="dr-trab" hidden>
       <div class="dr-pnl" id="dr-faz"><div class="dr-vazio">Escolha um projeto ou busque uma fazenda</div></div></div>`;
     root.dataset.pronto='1';
+    drAnunciar('');   // a região de anúncios existe antes do primeiro aviso
     if(document.addEventListener)document.addEventListener('keydown',driTecla);
     const sec=root.querySelector('.dri-cols');
     Mo.carregando(sec);await drCarregarPainel();Mo.pronto(sec);
@@ -255,36 +294,57 @@ function driVoltar(){
   DR.cod=null;
   document.getElementById('dri').hidden=false;
   document.getElementById('dr-trab').hidden=true;
+  drAnunciar('');
   drCarregarPainel();
 }
 
 // Faixa Atenção: gaveta à direita com as fazendas da categoria. X, Esc ou fundo fecham; o foco volta ao botão da faixa.
 const DRI_ATENCAO_TIT={incompletas:'Normais incompletas',obstaculos_antigos:'Obstáculos com mais de 24 meses',fora_da_base:'Talhões fora da Base'};
 let driFocoAtencao=null;
+// Filtra a lista da gaveta por código ou nome (sem acento, sem diferenciar maiúsculas). Texto vazio devolve tudo.
+function driFiltrarAtencao(itens,texto){
+  const t=String(texto==null?'':texto).trim();
+  if(!t)return itens;
+  const q=drSemAcento(t);
+  return itens.filter(it=>String(it.cod_faz).includes(t)||drSemAcento(it.fazenda).includes(q));
+}
 function driAtencaoAbrir(chave){
   if(document.getElementById('dri-fundo'))return;
   const itens=driAtencaoItens(DR.painel,chave);
   driFocoAtencao=document.querySelector(`.dri-at[data-chave="${chave}"]`);
   const fundo=document.createElement('div');
   fundo.id='dri-fundo';fundo.className='dri-fundo';
-  const linhas=itens.map((it,i)=>`<button class="dri-linha" data-i="${i}"><span class="dr-cod">${esc(it.cod_faz)}</span><span class="dri-linha-n">${esc(it.fazenda)}</span><span class="dri-linha-x">${esc(it.extra)}</span></button>`).join('');
+  const busca=itens.length>5?'<div class="dri-gav-b"><input type="search" id="dri-gav-q" class="dri-gav-q" placeholder="Buscar por código ou nome" aria-label="Buscar por código ou nome" autocomplete="off"></div>':'';
   // esc-ok
   fundo.innerHTML=`<aside class="dri-gaveta" id="dri-gaveta" role="dialog" aria-modal="true" aria-labelledby="dri-gav-t">
     <header><h2 id="dri-gav-t">${esc(DRI_ATENCAO_TIT[chave])}</h2><button class="dr-x" id="dri-gav-x" aria-label="Fechar"><span aria-hidden="true" class="ico">close</span></button></header>
-    <p class="dri-gav-n">${itens.length} ${itens.length===1?'fazenda':'fazendas'}</p>
-    <div class="dri-gav-l">${linhas||'<p class="dri-vazio">Nenhuma fazenda nesta lista.</p>'}</div>
+    ${busca}<p class="dri-gav-n" id="dri-gav-n" aria-live="polite"></p>
+    <div class="dri-gav-l" id="dri-gav-l"></div>
   </aside>`;
   document.body.appendChild(fundo);
+  let atual=itens;
+  const desenhar=()=>{
+    const q=fundo.querySelector('#dri-gav-q'),f=q?q.value:'';
+    atual=driFiltrarAtencao(itens,f);
+    const filtrando=!!f.trim();
+    fundo.querySelector('#dri-gav-n').textContent=filtrando?`${atual.length} de ${itens.length} fazendas`:`${itens.length} ${itens.length===1?'fazenda':'fazendas'}`;
+    fundo.querySelector('#dri-gav-l').innerHTML=atual.map((it,i)=>`<button class="dri-linha" data-i="${i}"><span class="dr-cod">${esc(it.cod_faz)}</span><span class="dri-linha-n">${esc(it.fazenda)}</span><span class="dri-linha-x">${esc(it.extra)}</span><span aria-hidden="true" class="ico">chevron_right</span></button>`).join('') // esc-ok
+      ||`<p class="dri-vazio">${filtrando?'Nenhuma fazenda com esse código ou nome.':'Nenhuma fazenda nesta lista.'}</p>`;
+  };
+  desenhar();
+  const q=fundo.querySelector('#dri-gav-q');
+  if(q)q.oninput=desenhar;
   fundo.onclick=e=>{if(e.target===fundo)driAtencaoFechar();};
   fundo.querySelector('#dri-gav-x').onclick=driAtencaoFechar;
-  fundo.querySelectorAll('.dri-linha').forEach(b=>b.onclick=()=>{
-    const it=itens[Number(b.dataset.i)];
+  fundo.querySelector('#dri-gav-l').onclick=e=>{
+    const b=e.target.closest('.dri-linha');if(!b)return;
+    const it=atual[Number(b.dataset.i)];if(!it)return;
     driAtencaoFechar();
     driAbrirFazenda(it.cod_faz,null,{obstaculos:chave==='obstaculos_antigos'});
-  });
+  };
   fundo._esc=e=>{if(e.key==='Escape'){e.preventDefault();driAtencaoFechar();}};
   document.addEventListener('keydown',fundo._esc);
-  fundo.querySelector('#dri-gav-x').focus();
+  (q||fundo.querySelector('#dri-gav-x')).focus();
 }
 function driAtencaoFechar(){
   const fundo=document.getElementById('dri-fundo');

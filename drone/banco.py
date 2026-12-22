@@ -1,5 +1,6 @@
 """Chamadas do módulo Drone ao schema hub (service_role) e ao Supabase Storage."""
 import datetime
+import json
 import sys
 from pathlib import Path
 
@@ -13,6 +14,19 @@ sys.path.insert(0, str(RAIZ / 'ingestao'))
 from comum import Hub, agora_iso, carregar_env  # noqa: E402,F401  (carregar_env é reexportado para o agente)
 
 BUCKET = 'drone-previas'
+
+
+def _mensagem_do_banco(texto: str) -> str:
+    """'<rpc>: HTTP 400 {"message": "..."}' -> o campo message; sem JSON, o texto bruto."""
+    i = texto.find('{')
+    if i >= 0:
+        try:
+            msg = json.loads(texto[i:]).get('message')
+            if msg:
+                return str(msg)
+        except (ValueError, AttributeError):
+            pass
+    return texto
 
 
 class DroneBanco(Hub):
@@ -120,6 +134,14 @@ class DroneBanco(Hub):
 
     def concluir_envio(self, id_, status, erro=None):
         self.rpc('drone_concluir_envio', {'p_id': id_, 'p_status': status, 'p_erro': erro})
+
+    def encadear_geracao(self, envio_id: int) -> int:
+        """Pede a prévia de uma infestação já lida. O banco recusa com mensagem em português
+        (ex.: prévia sendo gerada/publicada); aqui ela vira ErroGeracao."""
+        try:
+            return self.rpc('drone_encadear_geracao', {'p_envio_id': envio_id})
+        except RuntimeError as e:
+            raise ErroGeracao(_mensagem_do_banco(str(e))) from e
 
     def gravar_ajuste(self, envio_id, geoms):
         self.rpc('drone_gravar_ajuste', {'p_envio_id': envio_id, 'p_wkts': [g.wkt for g in geoms]})

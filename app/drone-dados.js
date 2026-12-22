@@ -1,10 +1,10 @@
 // Drone: estado (DR), chamadas ao banco e regras puras. Carregado por index.html antes de drone-previa/inicio/fazenda.
 // Tela do Drone (spec Parte 2, §5): fila de trabalho + fazenda com mapa por talhão.
 const DR={painel:null,cod:null,geo:null,mapa:null,sel:new Map(),rem:new Set(),modoRemover:false,
-  doc:'normal',ajusteId:null,info:null};
+  doc:'normal',ajusteId:null,info:null,destaque:new Set(),notaCorrecao:null};
 const DR_ST={aguardando_obstaculos:'aguardando obstáculos',aguardando_infestacao:'aguardando infestação',
   solicitado:'solicitado',em_elaboracao:'em elaboração',devolvido:'devolvido'};
-const DR_COR={normal:'#a0694b',catacao:'#5b8c5a',sel:'#5b6ee8',rem:'#c23b3b',sem:'#e9ebef',fora:'#d4890a'};
+const DR_COR={normal:'#a0694b',catacao:'#5b8c5a',sel:'#5b6ee8',rem:'#c23b3b',sem:'#e9ebef',fora:'#d4890a',destaque:'#b02a2a'};
 
 // Movimento (app/motion.js). Os botões do Drone chamam as funções sem passar o
 // botão; ele é pego do evento do clique — antes de qualquer await/prompt, que
@@ -28,7 +28,7 @@ function drPartesNome(nome){
 }
 // Mesma regra de drone/insumos.py::classe_pelo_nome.
 function drClassePeloNome(nome){
-  const s=drPartesNome(nome).base.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+  const s=drSemAcento(drPartesNome(nome).base);
   const m=s.match(/(\d+)\s*m(?![a-z])/)||s.match(/(\d+)$/);
   const n=m?Number(m[1]):null;
   return [15,25,50].includes(n)?n:null;
@@ -62,15 +62,35 @@ function drAgruparArquivos(arquivos){
       conflito:g.origens.length>1||g.repetida};
   });
 }
+// Minúsculas, sem acento: base das comparações de nome e da busca.
+function drSemAcento(s){return String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}
+// Texto de conflito de uma camada (mesmo nome em mais de uma origem).
+function drMotivoConflito(g){
+  const orig=[...new Set(g.origens.map(o=>o||'arquivo solto'))].join(' e ');
+  return `${g.base}: mesmo nome em ${orig} — renomeie um deles`;
+}
+// Tudo que ainda impede o envio de Obstáculos, numa linha só.
+function drResumoPendencias(grupos,escolhas){
+  const partes=[];
+  const faltam=grupos.filter(g=>g.falta.length);
+  if(faltam.length===1)partes.push(`${faltam[0].base}: falta ${faltam[0].falta.map(e=>'.'+e).join(', ')}`);
+  else if(faltam.length>1)partes.push(`Faltam arquivos em ${faltam.length} camadas`);
+  const conflitos=grupos.filter(g=>g.conflito);
+  if(conflitos.length===1)partes.push(drMotivoConflito(conflitos[0]));
+  else if(conflitos.length>1)partes.push(`${conflitos.length} camadas com nome repetido`);
+  const semClasse=grupos.filter(g=>![15,25,50].includes((escolhas||{})[g.chave])).length;
+  if(semClasse)partes.push(`Escolha a classe de ${semClasse} ${semClasse===1?'camada':'camadas'}`);
+  return partes.join(' · ');
+}
+function drIconeObstaculos(tom){return tom==='proc'?'progress_activity':(tom==='velho'||tom==='erro')?'warning':'layers';}
+// "Novo nesta prévia" na legenda: só na Normal, com prévia pronta ou publicando. est nunca é 'consulta'.
+function drMostraNovo(est,doc){return doc==='normal'&&(est==='previa'||est==='publicando');}
 // Escolhas: {[chave]: 15|25|50}. Não sobe nada; só diz o que enviar e o que falta.
 function drPlanoEnvio(grupos,escolhas){
   const falhar=motivo=>({pronto:false,motivo,arquivos:[],resumo:motivo});
   if(!grupos.length)return falhar('Nenhuma camada para enviar.');
   for(const g of grupos)if(g.falta.length)return falhar(`${g.base}: falta ${g.falta.map(e=>'.'+e).join(', ')}`);
-  for(const g of grupos)if(g.conflito){
-    const orig=[...new Set(g.origens.map(o=>o||'arquivo solto'))].join(' e ');
-    return falhar(`${g.base}: mesmo nome em ${orig} — renomeie um deles`);
-  }
+  for(const g of grupos)if(g.conflito)return falhar(drMotivoConflito(g));
   if(grupos.some(g=>![15,25,50].includes((escolhas||{})[g.chave])))return falhar('Escolha a classe de todas as camadas.');
   const arquivos=[],contagem={};
   for(const g of grupos){
@@ -115,6 +135,8 @@ function drSolGer(info,doc){
   return{sol,ger};
 }
 function drAtual(){return drSolGer(DR.info,DR.doc);}
+// Último envio de infestação da solicitação aberta (null sem solicitação: envio de outra solicitação não vale).
+function drEnvioCatacao(){const {sol}=drAtual();return sol?drUltimoEnvio(DR.info.envios,'infestacao',sol.id):null;}
 
 function drValidarSolicitacao(v){
   if(!v.cod)return'Escolha a fazenda.';
@@ -133,15 +155,36 @@ function drRotuloShape(envio){
   return'Shape em processamento…';
 }
 
+// Por que "Gerar prévia" (Normal) ainda não pode ser usado por causa do shape de ajuste; null = pode.
+// talhoesShape: talhões marcados com fonte shape; ev: o envio de ajuste (null se não há).
+function drBloqueioShape(talhoesShape,ev){
+  if(!talhoesShape||!talhoesShape.length)return null;
+  if(!ev)return'Envie o shape de ajuste para gerar a prévia.';
+  if(ev.status==='erro')return'O shape de ajuste deu erro. Envie outro para gerar a prévia.';
+  if(ev.status==='ok')return null;
+  return'Aguardando a leitura do shape de ajuste…';
+}
+
 // Envios vêm do mais novo para o mais antigo: o primeiro do tipo é o que vale.
 // O cliente do Supabase devolve {data:null,error} em vez de lançar: sem isto, uma queda vira "lista vazia".
 function drSemErro(r){if(r&&r.error)throw new Error(r.error.message||'Falha ao ler o banco.');return r;}
-function drUltimoEnvio(envios,tipo){return (envios||[]).find(e=>e.tipo===tipo)||null;}
+// solId (opcional): só envios daquela solicitação; null = sem solicitação aberta, então nenhum envio vale.
+function drUltimoEnvio(envios,tipo,solId){return (envios||[]).find(e=>e.tipo===tipo&&(solId===undefined||e.solicitacao_id===solId))||null;}
 // Envio em fila/processando há mais de 2 h: o agente provavelmente está fora. Não segura mais a janela.
 const DR_ENVIO_TRAVA_H=2;
-function drEnvioTravado(e,agora){
+function drEnvioTravado(e,agora=new Date()){
   if(!e||!['fila','processando'].includes(e.status)||!e.enviado_em)return false;
   return new Date(agora)-new Date(e.enviado_em)>DR_ENVIO_TRAVA_H*36e5;
+}
+
+// Envio ainda andando (fila/processando) e não travado: é o que mostra "lendo os arquivos" e segura a geração manual.
+function drEnvioPendente(e,agora=new Date()){return !!e&&['fila','processando'].includes(e.status)&&!drEnvioTravado(e,agora);}
+// Envio de infestação que falhou, ou foi lido mas trouxe aviso (envio ok com erro), e é mais novo que a geração
+// mostrada: é o que o analista precisa ver, senão a prévia/erro antigo parece ser do arquivo novo. Senão null.
+function drErroEnvioVisivel(env,ger){
+  if(!env||!env.erro||!['erro','ok'].includes(env.status))return null;
+  if(ger&&ger.pedido_em&&env.enviado_em&&new Date(env.enviado_em)<=new Date(ger.pedido_em))return null;
+  return env;
 }
 
 // Muda quando alguma classe ganha versão nova: aí o desenho guardado (DR.obstGeo) não vale mais.
@@ -154,11 +197,13 @@ function drAssinaturas(info,geo,doc){
   const tal=(geo.features||[]).filter(f=>f.properties.camada==='talhao');
   const envios=(info.envios||[]).map(({enviado_em,...e})=>e);
   const {sol,ger}=drSolGer(info,doc),card=(DR.painel?.solicitacoes||[]).find(c=>sol&&c.id===sol.id);
+  const envInf=sol?drUltimoEnvio(info.envios,'infestacao',sol.id):null,agora=new Date();   // o que muda com o relógio entra na assinatura pelo resultado
   return{
     cab:JSON.stringify([info.faz,doc,geo.normal,geo.catacao,geo.cobertura_pct,
       tal.map(f=>[f.properties.talhao,f.properties.status,f.properties.area_ha]),drChipObstaculos(info.obst,info.envios,new Date())]),
-    painel:JSON.stringify([doc,geo.normal&&geo.normal.revisao,info.sols,info.ger,envios,info.obst,info.revs,DR.ajusteId,DR.modoRemover]),
-    etapas:JSON.stringify([doc,sol&&sol.id,ger&&[ger.status,ger.publicar_pedido_em,ger.publicacao_erro],drContextoSol(card)]),
+    painel:JSON.stringify([doc,geo.normal&&geo.normal.revisao,info.sols,info.ger,envios,info.obst,info.revs,DR.ajusteId,DR.modoRemover,
+      drEnvioPendente(envInf,agora),drAgenteParado(info.agente,agora),info.origem||null]),
+    etapas:JSON.stringify([doc,sol&&sol.id,ger&&[ger.status,ger.publicar_pedido_em,ger.publicacao_erro],drContextoSol(card),drEstadoPainel({doc,sol,ger,edita:true,env:envInf,agora})]),
     obst:drAssinaturaObst(info.obst),
     mapa:JSON.stringify([doc,geo.features])};
 }
@@ -184,20 +229,66 @@ function drTalhoesGerando(ger){
 
 // ── área da fazenda (S4) ──
 const drPublicando=ger=>!!(ger&&ger.publicar_pedido_em&&!ger.publicacao_erro);
-function drEtapaAtiva(sol,ger){
-  if(!ger)return 0;
-  if(ger.status==='pronta')return drPublicando(ger)?3:2;
-  return 1;                                            // fila, processando ou erro
+// Trilha de 4 passos, igual nos dois documentos. est = estado do processo (drEstadoPainel com edita:true);
+// edita diz só se quem olha pode editar (quem só lê vê a trilha apenas com algo em andamento).
+function drEtapas({doc,est,ger,edita}){
+  const titulos=[doc==='catacao'?'Enviar infestação':'Montar revisão','Gerar prévia','Conferir','Publicado'];
+  const falhaPub=est==='previa'&&!!(ger&&ger.publicacao_erro);
+  const erro=est==='erro'||falhaPub;
+  let ativa=0;
+  if(['lendo','gerando','erro'].includes(est))ativa=1;
+  else if(est==='publicando'||falhaPub)ativa=3;
+  else if(est==='previa')ativa=2;
+  if(est==='erro')titulos[1]='Falhou ao gerar';
+  else if(est==='lendo')titulos[1]='Lendo arquivos';
+  else if(est==='gerando')titulos[1]='Gerando prévia';
+  else if(est==='publicando')titulos[3]='Publicando';
+  if(falhaPub)titulos[3]='Falhou ao publicar';
+  return{mostra:!!edita||!['montando','catacao'].includes(est),ativa,erro,ocupado:['lendo','gerando','publicando'].includes(est),titulos};
 }
-function drEstadoPainel({doc,sol,ger,edita}){
+// env = último envio de infestação da solicitação (catação em um passo): enquanto é lido, o painel fica em 'lendo'.
+function drEstadoPainel({doc,sol,ger,edita,env,agora}){
   if(!edita)return'consulta';
+  if(drPublicando(ger))return'publicando';
+  if(doc==='catacao'&&drEnvioPendente(env,agora||new Date()))return'lendo';
   if(ger){
-    if(drPublicando(ger))return'publicando';
     if(ger.status==='fila'||ger.status==='processando')return'gerando';
     if(ger.status==='erro')return'erro';
     if(ger.status==='pronta')return'previa';
   }
   return doc==='catacao'?'catacao':'montando';
+}
+// ── catação em um passo: regras da tela ──
+const DR_AGENTE_PARADO_MIN=10;
+// 1 lendo os arquivos, 2 gerando, 3 pronta (a leitura em andamento vale primeiro: a prévia velha ainda aparece enquanto isso).
+function drPassosCatacao({env,ger,agora}){
+  const titulos=['Lendo os arquivos','Gerando a prévia','Pronta para conferir'];
+  if(drEnvioPendente(env,agora||new Date()))return{atual:1,titulos};
+  if(ger&&ger.status==='pronta')return{atual:3,titulos};
+  if(ger&&['fila','processando'].includes(ger.status))return{atual:2,titulos};
+  return{atual:1,titulos};
+}
+function drPodeGerarManual(sol,env,agora){return drPodeGerarCatacao(sol)&&!drEnvioPendente(env,agora||new Date());}
+// Hora (HH:MM) do último sinal do agente se ele está calado há mais de 10 min; senão null.
+function drAgenteParado(ultimoCicloIso,agora){
+  if(!ultimoCicloIso)return null;
+  const t=new Date(ultimoCicloIso).getTime();
+  if(isNaN(t))return null;
+  if(new Date(agora||new Date())-t<DR_AGENTE_PARADO_MIN*6e4)return null;
+  return drHora(ultimoCicloIso);
+}
+// Texto do aviso antes de enviar arquivos novos por cima de uma prévia (null: não há o que avisar).
+function drConfirmacaoSubstituir(ger,rev){
+  if(!ger||drPublicando(ger))return null;
+  const fim=' Ela será descartada quando os arquivos novos forem lidos. Se os arquivos derem erro, ela continua.';
+  if(ger.status==='pronta')return`Existe uma prévia esperando conferência (Rev${rev}).`+fim;
+  if(ger.status==='fila'||ger.status==='processando')return`Existe uma prévia sendo gerada (Rev${rev}).`+fim;
+  return null;
+}
+function drOrigemPrevia(inf,substituida){
+  const l=[['Arquivos',inf.arquivo_origem||'—'],['Enviado em',drQuando(inf.enviado_em)],['Manchas',String(inf.n_feicoes??'—')]];
+  if(substituida&&substituida.concluido_em)l.push(['Substituiu','a prévia de '+drQuando(substituida.concluido_em)]);
+  return l;
 }
 function drDataCurta(iso){return new Date(iso).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit'});}
 function drChipObstaculos(obst,envios,hoje,meses=24){
@@ -235,6 +326,44 @@ function drEscopo(sel,rem,ajusteId){
   return{incluir:inc.map(([t,f])=>f==='shape'?{talhao:t,fonte:'shape',envio_id:ajusteId}:{talhao:t,fonte:'sistema'}),
     remover:[...rem].sort((a,b)=>a-b)};
 }
+// Erro de geração: de volta à montagem sem perder o que foi escolhido.
+// Números dos talhões que a mensagem de erro cita; [] para qualquer outra mensagem.
+function drTalhoesDoErro(msg){
+  const m=/(?:não cobre os talhões |Talhões que não existem na Base de hoje: )(\d+(?:, \d+)*)/.exec(msg||'');
+  return m?m[1].split(', ').map(Number):[];
+}
+// Inverso de drEscopo: a seleção da montagem a partir do escopo de uma geração (nulo vira tudo vazio).
+function drSelecaoDoEscopo(escopo){
+  const inc=(escopo&&escopo.incluir)||[],shape=inc.find(i=>i.fonte==='shape');
+  return{sel:new Map(inc.map(i=>[i.talhao,i.fonte])),rem:new Set((escopo&&escopo.remover)||[]),ajusteId:shape?shape.envio_id:null};
+}
+// Caixa [[x0,y0],[x1,y1]] dos talhões pedidos (Polygon e MultiPolygon); null se nenhum está no mapa.
+function drLimitesTalhoes(geo,talhoes){
+  const alvo=new Set(talhoes);let b=null;
+  const ponto=([x,y])=>{b=b?[[Math.min(b[0][0],x),Math.min(b[0][1],y)],[Math.max(b[1][0],x),Math.max(b[1][1],y)]]:[[x,y],[x,y]];};
+  const anda=c=>typeof c[0]==='number'?ponto(c):c.forEach(anda);
+  ((geo&&geo.features)||[]).filter(f=>f.properties.camada==='talhao'&&alvo.has(f.properties.talhao)).forEach(f=>anda(f.geometry.coordinates));
+  return b;
+}
+function drNotaCorrecao(talhoes){
+  return talhoes.length?'Corrija os talhões marcados em vermelho e gere de novo: '+talhoes.join(', ')+'.'
+    :'A seleção da tentativa anterior voltou. Confira e gere de novo.';
+}
+// Mesma regra de drone_publicar_pedido: só cobra motivo quando a Normal já tem revisão Normal.
+function drMotivoObrigatorio(doc,revs){return doc==='normal'&&(revs||[]).some(r=>r.documento==='normal');}
+// Por que o Publicar está travado (texto do próprio botão); null quando pode publicar.
+function drBloqueioPublicar({motivoObrigatorio,motivo,envioPendente}){
+  if(envioPendente)return'Espere a leitura dos arquivos';
+  if(motivoObrigatorio&&!String(motivo||'').trim())return'Escreva o motivo para publicar';
+  return null;
+}
+// O que um alerta da prévia pede: ver talhão no mapa (testado antes) ou atualizar obstáculos; resto fica só como aviso.
+function drAcaoAlerta(texto){
+  const t=String(texto||''),m=/^Talhão (\d+)/.exec(t);
+  if(m)return{tipo:'talhoes',talhoes:[Number(m[1])]};
+  if(/obstáculo/i.test(t))return{tipo:'obstaculos'};
+  return null;
+}
 function drIndicadoresPrevia(resumo,vigente,doc){
   const n=x=>typeof x==='number'?x:null,r=resumo||{},v=vigente||{},normal=doc==='normal';
   const area=n(r.aplicacao_ha),antes=n(v.area_ha);
@@ -247,6 +376,36 @@ function drDecorrido(desde,agora){
   if(s<60)return s+' s';
   if(s<3600)return`${Math.floor(s/60)} min ${s%60} s`;
   return`${Math.floor(s/3600)} h ${String(Math.floor(s%3600/60)).padStart(2,'0')} min`;
+}
+// Tempo esperado da espera, a partir da mediana das últimas (segundos). Sem histórico: sem frase.
+function drTextoEspera(decorridoSeg,tipicoSeg){
+  if(!(tipicoSeg>0))return'';
+  const n=Math.max(1,Math.round(tipicoSeg/60));
+  return decorridoSeg>2*tipicoSeg?`Está demorando mais que o normal (costuma levar cerca de ${n} min).`:`Costuma levar cerca de ${n} min.`;
+}
+// Frase que o leitor de tela ouve quando o estado do processo muda (null: não anuncia).
+// envioErro: o último envio de infestação da solicitação tem erro (a prévia antiga pode continuar na tela).
+function drTextoTransicao(de,para,envioErro){
+  if(!de||de===para)return null;
+  if(de==='lendo'&&envioErro)return'Falha ao processar os arquivos.';
+  if(para==='lendo')return'Lendo os arquivos.';
+  if(para==='gerando')return de==='lendo'?'Arquivos lidos. Gerando a prévia.':'Gerando a prévia.';
+  if(para==='previa')return de==='publicando'?'Falha ao publicar.':'Prévia pronta para conferir.';
+  if(para==='erro')return'A geração falhou.';
+  if(para==='publicando')return'Publicando no portal.';
+  if((para==='montando'||para==='catacao')&&de==='publicando')return'Revisão publicada no portal.';
+  return null;
+}
+// Passos da publicação (1 = pedido recebido, 2 = o agente já está subindo para o portal).
+function drPassosPublicacao(ger){
+  return{atual:ger&&ger.publicacao_iniciada_em?2:1,titulos:['Pedido recebido','Subindo para o portal','Publicado']};
+}
+// Desde quando a tela espera o agente: o pedido de gerar ou o de publicar (null: não é uma espera).
+function drInicioEspera(est,ger){
+  if(!ger)return null;
+  if(est==='gerando')return ger.pedido_em||null;
+  if(est==='publicando')return ger.publicar_pedido_em||null;
+  return null;
 }
 function drContextoSol(c){
   if(!c)return'';

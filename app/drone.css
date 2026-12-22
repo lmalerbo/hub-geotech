@@ -44,7 +44,6 @@
 .dri-sit .ico{font-size:16px;flex:none}
 .dri-sit.dri-aviso{color:#9a5d00}.dri-sit.dri-erro{color:#b02a2a;align-items:flex-start}.dri-sit.dri-erro>span:last-child{white-space:normal}.dri-sit.dri-ok{color:#2f7a3e}.dri-sit.dri-vivo{color:#4553c9}
 .dri-pe{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:#6b6875}
-.dri-conferir{border:0;background:var(--drones);color:#fff;font:inherit;font-size:12px;font-weight:600;border-radius:8px;padding:6px 12px;cursor:pointer}
 .dri-trilho{height:4px;border-radius:4px;background:#e8ebfb;overflow:hidden;position:relative}
 .dri-trilho i{position:absolute;top:0;bottom:0;left:0;width:40%;background:linear-gradient(90deg,transparent,#5b6ee8,transparent);transform:translateX(-100%);animation:dri-corre 1.6s linear infinite}
 @keyframes dri-corre{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
@@ -68,6 +67,9 @@
 .dri-linha:hover{background:#f6f8fb}
 .dri-linha-n{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dri-linha-x{font-size:12px;color:#6b6875}
+.dri-linha>.ico{font-size:18px;color:#9a97a5;flex:none}
+.dri-gav-b{padding:12px 18px 0}
+.dri-gav-q{width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:8px 10px;border:1px solid var(--bd);border-radius:10px;background:#fff}
 @media (max-width:900px){.dri-cols{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){.dri-trilho i,.dri-ponto::after,.dri-gaveta{animation:none}.dri-card{transition:none}.dri-card:hover{transform:none}}
 .dr-grp{background:var(--sf);border-radius:14px;padding:10px;margin-bottom:12px;box-shadow:0 1px 3px #0000000d}
@@ -96,6 +98,7 @@
 .dr-btn{background:var(--drones);color:#fff;border:0;border-radius:10px;padding:10px;font:inherit;font-weight:600;cursor:pointer;width:100%}
 .dr-btn:disabled{opacity:.5;cursor:default}
 .dr-btn2{border:1px solid var(--bd);background:#fff;border-radius:10px;padding:8px;font:inherit;color:var(--t2);cursor:pointer;width:100%}
+.dr-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .dr-msg{font-size:11px;color:#6b6875;text-align:center}.dr-err{color:#c23b3b;font-size:12px}
 .dr-mot{width:100%;border:1px solid var(--bd);border-radius:8px;padding:7px;font:inherit;font-size:12px}
 .dr-modal-fundo{position:fixed;inset:0;background:#0006;display:flex;align-items:center;justify-content:center;z-index:50}
@@ -131,6 +134,7 @@
 @media (max-width:760px){.drp-jan{grid-template-columns:1fr;grid-template-rows:auto 1fr auto}.drp-lado{border-left:0;border-top:1px solid var(--bd);max-height:40vh}}
 @media (prefers-reduced-motion:reduce){.drp-fundo,.drp-jan{animation:none}.drp-pg canvas{transition:none}}
 .dri-acao{font-size:11.5px;color:#4553c9;font-weight:600;margin-top:6px}
+.dri-pe .dri-acao{margin-top:0;text-align:right;white-space:nowrap}
 .dr-ident{min-width:0}
 .dr-ini{display:inline-flex;align-items:center;gap:4px;border:0;background:none;font:inherit;font-size:13px;color:#6b6875;cursor:pointer;padding:4px 6px;border-radius:8px}
 .dr-ini:hover{background:#f6f8fb}
@@ -162,6 +166,8 @@
 .dr-etapa.feito b{background:#2f7a3e;border-color:#2f7a3e;color:#fff}
 .dr-etapa.agora{color:var(--drones);font-weight:600}
 .dr-etapa.agora b{background:var(--drones);border-color:var(--drones);color:#fff}
+.dr-etapa.erro{color:#b02a2a;font-weight:600}
+.dr-etapa.erro b{background:#b02a2a;border-color:#b02a2a;color:#fff}
 .dr-trilho-e{flex:0 0 48px;height:2px;background:#dde1f0;margin:0 10px}
 .dr-trilho-e.on{background:var(--drones)}
 .dr-etapas-ctx{margin-left:auto;color:#6b6875;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -219,8 +225,11 @@
 .dr-solta:hover{background:#f6f8fb}
 .dr-solta .ico{font-size:24px;color:var(--drones)}
 .dr-solta small{font-size:11px}
-.dr-nota{display:flex;gap:8px;background:#f6f8fb;border-radius:10px;padding:10px 12px;font-size:12px;color:#4d4a57;margin-top:8px}
-.dr-nota .ico{font-size:18px;color:var(--drones);flex:none}
+.dr-nota{display:flex;align-items:center;gap:8px;background:#f6f8fb;border-radius:10px;padding:10px 12px;font-size:12px;color:#4d4a57;margin-top:8px}
+.dr-nota .ico{font-size:18px;width:18px;height:18px;line-height:18px;color:var(--drones);flex:none}   /* caixa quadrada: o ícone que gira (dr-gira) roda no próprio centro */
+.dr-nota.aviso{background:#fff6e0;color:#6b4a00}
+.dr-nota.aviso .ico{color:#d4890a}
+.dr-nota .dr-linkbtn{margin:0 0 0 4px}
 .dr-passos{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
 .dr-passos li{display:flex;gap:12px;min-width:0}
 .dr-passo-c{flex:1;min-width:0;font-size:12px;color:#6b6875}
@@ -253,6 +262,10 @@
 .drp-indic em.dn{color:#c23b3b}
 .drp-alerta{display:flex;gap:8px;font-size:12px;padding:8px 10px;border-radius:10px;background:#fdf4e6;margin-bottom:6px}
 .drp-alerta .ico{font-size:18px;color:#b36b00;flex:none}
+.drp-alerta-txt{flex:1;min-width:0}
+.drp-alerta-acao{flex:none;align-self:center;border:1px solid #e0c28a;background:#fff;color:#6b4a00;border-radius:8px;padding:3px 9px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.drp-alerta-acao:hover{background:#fff6e0}
+.drp-alerta-acao:focus-visible{outline:2px solid var(--drones);outline-offset:2px}
 .drp-gerando{display:flex;flex-direction:column;border:1px solid #dfe3fb;background:#f7f8ff;border-radius:14px;padding:14px}
 .drp-gerando-top{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:#6b6875}
 .drp-gerando-top b{color:#4553c9;font-weight:600}
@@ -263,6 +276,8 @@
 .drp-gerando-passos li.feito{color:#2f7a3e}
 .drp-gerando-passos li.agora{color:#4553c9;font-weight:600}
 .drp-gerando-passos .dr-gira{margin:0 2px}
+.drp-gerando>.dr-espera{order:3;margin:12px 0 0;font-size:12px;color:#6b6875}
+.dr-espera:empty{display:none}
 
 /* ── janela de obstáculos (drone-obstaculos.js; maquete tela 3) ── */
 .dro-fundo{position:fixed;inset:0;background:rgba(20,24,30,.55);display:flex;align-items:center;justify-content:center;padding:24px;z-index:240;animation:drp-entra-f .18s ease-out}

@@ -1,6 +1,11 @@
+import shutil
+from pathlib import Path
+
 import geopandas as gpd
 import pytest
 from shapely.geometry import box
+
+from tests.fluxo.hublocal import aplicar, banco, migracoes
 
 CRS = 31983
 
@@ -21,3 +26,28 @@ def grava_shp(tmp_path):
         gpd.GeoDataFrame({'id': list(range(len(geoms)))}, geometry=geoms, crs=crs).to_file(caminho)
         return caminho
     return _grava
+
+
+RAIZ = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope='module')
+def banco_drone():
+    """Postgres temporário com a cadeia inteira de migrações (stub de PostGIS); um por módulo de teste."""
+    if not shutil.which('initdb'):
+        pytest.skip('Postgres local (initdb) não encontrado no PATH')
+    with banco(RAIZ) as con:
+        for m in migracoes(RAIZ):
+            aplicar(con, m)
+        yield con
+
+
+@pytest.fixture
+def banco_drone_descartavel():
+    """Um banco novo por teste, para os que desfazem a migration."""
+    if not shutil.which('initdb'):
+        pytest.skip('Postgres local (initdb) não encontrado no PATH')
+    with banco(RAIZ) as con:
+        for m in migracoes(RAIZ):
+            aplicar(con, m)
+        yield con
