@@ -161,61 +161,31 @@ function drBloqueioShape(talhoesShape,ev,naoCobertos=[]){
   if(!talhoesShape||!talhoesShape.length)return null;
   if(!ev)return'Envie o shape de ajuste para gerar a prévia.';
   if(ev.status==='erro')return'O shape de ajuste deu erro. Envie outro para gerar a prévia.';
-  if(ev.status==='ok'){
-    if(naoCobertos.length)return'Resolva os talhões que o shape não cobre.';
-    return null;
-  }
+  if(ev.status==='ok')return naoCobertos.length?'Resolva os talhões que o shape não cobre.':null;
   return'Aguardando a leitura do shape de ajuste…';
 }
 
-// Todos os talhões da Base (sem_projeto + com_projeto) entram na seleção.
-// Quem já estava mantém a fonte; novos entram como 'sistema'.
-// rem perde os talhões que entraram em sel.
+// Ferramenta Todos: a Base inteira entra em Incluir; quem já estava mantém a fonte, os novos entram como Sistema.
+// Sai de Remover só quem entrou (fora da Base fica). Não muda os argumentos.
 function drTodosTalhoes(geo,sel,rem){
-  const talhoes=(geo.features||[]).filter(f=>f.properties.camada==='talhao'&&['sem_projeto','com_projeto'].includes(f.properties.status));
-  const novaSel=new Map(sel);
-  for(const f of talhoes){
-    const n=f.properties.talhao;
-    if(!novaSel.has(n))novaSel.set(n,'sistema');
-  }
-  const novaRem=new Set(rem);
-  for(const n of novaSel.keys())novaRem.delete(n);
-  return{sel:novaSel,rem:novaRem};
+  const s=new Map(sel),r=new Set(rem);
+  (geo.features||[]).filter(f=>f.properties.camada==='talhao'&&(f.properties.status==='sem_projeto'||f.properties.status==='com_projeto'))
+    .forEach(f=>{const n=f.properties.talhao;if(!s.has(n))s.set(n,'sistema');r.delete(n);});
+  return{sel:s,rem:r};
 }
-
-// Devolve 'sistema' se todos são sistema, 'shape' se todos são shape, null se vazio ou misturado.
-function drFonteDeTodos(sel){
-  if(!sel.size)return null;
-  let fonte=null;
-  for(const f of sel.values()){
-    if(fonte===null)fonte=f;
-    else if(fonte!==f)return null;
-  }
-  return fonte;
-}
-
-// Talhões de sel com fonte 'shape' que não estão em ev.talhoes_cobertos.
-// Só vale se ev.status==='ok' e talhoes_cobertos for array; senão [].
+// Fonte comum a todos os talhões da seleção; null se vazia ou misturada.
+function drFonteDeTodos(sel){const f=new Set(sel.values());return f.size===1?[...f][0]:null;}
+// Talhões em Shape que o shape de ajuste não cobre. Só com o envio ok e a lista lida pelo agente; senão [].
 function drNaoCobertos(sel,ev){
   if(!ev||ev.status!=='ok'||!Array.isArray(ev.talhoes_cobertos))return[];
-  const cobertos=new Set(ev.talhoes_cobertos);
-  const nao=[];
-  for(const [n,f] of sel)if(f==='shape'&&!cobertos.has(n))nao.push(n);
-  return nao.sort((a,b)=>a-b);
+  const cob=new Set(ev.talhoes_cobertos);
+  return[...sel].filter(([n,f])=>f==='shape'&&!cob.has(n)).map(([n])=>n).sort((a,b)=>a-b);
 }
-
-// Remove 'nao' de sel; com 'tirar', os de status 'com_projeto' vão para rem.
+// Resolve os não cobertos: todos saem de Incluir; com 'tirar', os que têm projeto vão para Remover.
 function drResolverNaoCobertos(sel,rem,nao,props,acao){
-  const novaSel=new Map(sel);
-  const novaRem=new Set(rem);
-  for(const n of nao)novaSel.delete(n);
-  if(acao==='tirar'){
-    for(const n of nao){
-      const p=props.get(n);
-      if(p?.status==='com_projeto')novaRem.add(n);
-    }
-  }
-  return{sel:novaSel,rem:novaRem};
+  const s=new Map(sel),r=new Set(rem);
+  nao.forEach(n=>{s.delete(n);if(acao==='tirar'&&props.get(n)?.status==='com_projeto')r.add(n);});
+  return{sel:s,rem:r};
 }
 
 // Envios vêm do mais novo para o mais antigo: o primeiro do tipo é o que vale.
