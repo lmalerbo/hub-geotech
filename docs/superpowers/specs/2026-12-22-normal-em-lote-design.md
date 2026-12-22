@@ -22,27 +22,31 @@ de gerar quais talhões o shape não cobre, e a pessoa decide na hora o que faze
 
 - Aviso de cobertura parcial. Uma lasca de 1 m² ou mais conta como coberta, igual ao agente.
 - Descontar obstáculos de talhão em Shape. O shape entra como veio, só recortado pelo talhão, como hoje.
-- Mudanças no agente (`drone/`) e na geração (`drone/montagem.py`).
+- Mudanças na regra da geração (`montar_normal` em `drone/montagem.py`). Ela só passa a usar a mesma função
+  de recorte que a conta de cobertura.
 - Frentes B, C e D da passagem de 22/12.
 
 ## Restrições
 
 - O erro de hoje depois da geração ("O shape enviado não cobre os talhões…", com o "Corrigir") continua
   existindo como rede de segurança.
-- A regra de cobertura é a do agente: interseção do shape com o talhão de pelo menos 1 m², em SIRGAS 2000 /
+- A regra de cobertura é a da geração: interseção do shape com o talhão de pelo menos 1 m², em SIRGAS 2000 /
   UTM 23S (31983). Ver `MINIMO_M2` e `montar_normal` em `drone/montagem.py`.
 - O push no `main` publica o front na hora, então a migration vai para o banco antes do merge.
 
 ## Abordagens
 
-1. **Função no banco, chamada pelo front** (escolhida). A função cruza `hub.drone_ajuste_feicoes` com
-   `hub.talhao_geom` da fazenda do envio. Não mexe no agente e não exige reinício no servidor Geo.
-   `talhao_geom` vem do mesmo .shp do dia que o agente lê, mas simplificado em 0,5 m. Por isso, num talhão
-   com lasca perto de 1 m², o aviso pode divergir da geração. Se divergir, a geração falha como hoje e o
-   "Corrigir" resolve.
-2. **O agente calcula ao ler o shape** e grava a lista numa coluna nova de `drone_envios`. A conta é exata,
-   com a mesma geometria da geração, mas exige mudar o agente e reiniciá-lo no servidor Geo, e os envios
-   antigos ficariam sem a lista.
+1. **O agente calcula ao ler o shape** (escolhida). Ao ler o envio de ajuste, o agente cruza o shape com os
+   talhões da fazenda na Base do dia, com a mesma função que a geração usa, e grava a lista dos talhões
+   cobertos numa coluna nova de `drone_envios`. O front só lê essa coluna junto com o envio. A conta é exata
+   (mesma geometria e mesma regra da geração) e é testada localmente com shapely, como o resto do agente.
+   Custo: na publicação, é preciso `git pull` e reiniciar o agente no servidor Geo. Envios antigos e envios
+   lidos por um agente ainda não atualizado ficam sem a lista, e para eles o painel não avisa, como hoje.
+2. **Função no banco, chamada pelo front.** Não mexeria no agente, mas o banco de teste local não tem
+   PostGIS de verdade (`tests/fluxo/stub_postgis.sql` trata geometria como texto), então a conta não
+   poderia ser testada antes de ir para produção. Além disso, `talhao_geom` é a Base simplificada em
+   0,5 m, e num talhão com lasca perto de 1 m² o aviso poderia divergir da geração. Descartada depois
+   de conferir os testes (era a proposta inicial na conversa).
 3. **O front calcula** (turf). Teria de baixar o shape inteiro para o navegador. Descartada.
 
 ## Desenho
@@ -71,9 +75,8 @@ Fonte de todos:  [ Sistema ] [ Shape ]
 
 ### Aviso de cobertura
 
-Quando o envio do shape de ajuste fica `ok`, o front chama a função nova uma vez por envio e guarda o resultado.
-A função devolve os talhões da fazenda que o shape cobre. Os não cobertos são os talhões em Shape que não
-estão nessa lista.
+Quando o envio do shape de ajuste fica `ok`, ele já traz a lista dos talhões da fazenda que o shape cobre
+(gravada pelo agente na leitura). Os não cobertos são os talhões em Shape que não estão nessa lista.
 
 Se houver não cobertos, o painel mostra, logo abaixo da área do shape:
 
@@ -91,19 +94,20 @@ O shape não cobre 3 talhões: 12, 15, 20.
   (`DR.destaque`).
 - "Gerar prévia" fica travado com o motivo "Resolva os talhões que o shape não cobre.". Trocar a linha desses
   talhões para Sistema também resolve.
-- Se a função falhar (sem rede, por exemplo), o painel não trava. A geração checa como hoje (decisão minha).
+- Envio sem a lista (antigo, ou o agente não conseguiu ler a Base): o painel não avisa nem trava, e a
+  geração checa como hoje (decisão minha). O envio continua `ok`: a cobertura é só aviso.
 
 ## Fica para quem constrói
 
-- Nome e forma exata da função SQL (por exemplo, `hub.drone_talhoes_cobertos(p_envio_id bigint) returns int[]`):
-  só leitura, para `authenticated`, com filtro por caixa (`&&`) antes da interseção, `ST_MakeValid` e só a
-  parte de polígonos da interseção, como `so_poligonos` no agente. Envio que não é de ajuste ou que não está
-  `ok` devolve lista vazia.
-- Script de volta em `supabase/migrations/volta/`.
+- Coluna `hub.drone_envios.talhoes_cobertos int[]` (nula até o agente gravar) e uma função só para o agente
+  (`service_role`) que grava a lista, mais o script de volta em `supabase/migrations/volta/`.
+- No agente: a função de cobertura fica em `drone/montagem.py`, com o mesmo recorte de `montar_normal`
+  (`make_valid`, `so_poligonos` e `MINIMO_M2`). A leitura do envio de ajuste recebe o caminho da Base do dia.
 - Testes:
-  - a função num Postgres temporário (`tests/drone/banco_local`): coberto, não coberto, lasca abaixo de 1 m² e
-    envio de outra fazenda;
-  - as regras puras do front em `tests/app/drone_puro.test.js`: "Todos", "Fonte de todos", não cobertos e as
+  - Python: cobertura (coberto, não coberto, lasca abaixo de 1 m², shape em várias feições) e leitura do
+    envio com Base boa e com Base ilegível;
+  - banco local: coluna, permissão da função e a volta;
+  - regras puras do front em `tests/app/drone_puro.test.js`: "Todos", "Fonte de todos", não cobertos e as
     duas saídas do aviso.
 - Textos finais dos botões e do aviso, no tom dos que já existem no painel.
 
@@ -112,6 +116,7 @@ O shape não cobre 3 talhões: 12, 15, 20.
 Só com autorização do Leo:
 
 1. Migration no banco via psql.
-2. Merge no `main`, que publica o front.
+2. `git pull` e reinício do agente (`drone_agente.cmd`) no servidor Geo.
+3. Merge no `main`, que publica o front.
 
-O agente não muda, então não é preciso `git pull` nem reiniciar nada no servidor Geo.
+Qualquer ordem funciona. Até o agente novo rodar, os envios ficam sem a lista e o painel não avisa.
