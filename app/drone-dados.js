@@ -155,6 +155,16 @@ function drRotuloShape(envio){
   return'Shape em processamento…';
 }
 
+// Por que "Gerar prévia" (Normal) ainda não pode ser usado por causa do shape de ajuste; null = pode.
+// talhoesShape: talhões marcados com fonte shape; ev: o envio de ajuste (null se não há).
+function drBloqueioShape(talhoesShape,ev){
+  if(!talhoesShape||!talhoesShape.length)return null;
+  if(!ev)return'Envie o shape de ajuste para gerar a prévia.';
+  if(ev.status==='erro')return'O shape de ajuste deu erro. Envie outro para gerar a prévia.';
+  if(ev.status==='ok')return null;
+  return'Aguardando a leitura do shape de ajuste…';
+}
+
 // Envios vêm do mais novo para o mais antigo: o primeiro do tipo é o que vale.
 // O cliente do Supabase devolve {data:null,error} em vez de lançar: sem isto, uma queda vira "lista vazia".
 function drSemErro(r){if(r&&r.error)throw new Error(r.error.message||'Falha ao ler o banco.');return r;}

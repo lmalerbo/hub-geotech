@@ -508,9 +508,10 @@ function drPainel_montando(){
   const solta=shape.length?`<button type="button" class="dr-solta" data-foco="solta" onclick="drEnviar('ajuste')" ondragover="event.preventDefault()" ondrop="drSoltar(event,'ajuste')">
       <span aria-hidden="true" class="ico">upload_file</span><span>Arraste o shape de ajuste ${shape.length===1?'do talhão':'dos talhões'} ${esc(shape.join(', '))}</span>
       <small>.shp + .shx + .dbf + .prj, ou .zip</small><small>${esc(drRotuloShape(ev))}</small>${ev&&ev.status==='erro'?`<span class="dr-err">${esc(ev.erro)}</span>`:''}</button>`:'';
-  const n=inc.length+rem.length;
+  const n=inc.length+rem.length,bloqueio=drBloqueioShape(shape,ev);
   return{sobre:'Nova revisão',titulo:`Normal · Rev${drRevProx('normal')}`,
     corpo:`${DR.notaCorrecao?`<div class="dr-nota" role="status"><span aria-hidden="true" class="ico">error</span><span>${esc(DR.notaCorrecao)}</span></div>`:''}
+      ${drAvisoAgenteHtml()}
       <div class="dr-cab-ln"><h3>Incluir ou refazer <span>· ${drPlural(inc.length,'talhão','talhões')}</span></h3>${inc.length?`<span>${fmtNum(soma)} ha</span>`:''}</div>
       ${linhas||'<p class="dr-msg-l">Nenhum talhão. Clique no mapa.</p>'}
       ${solta}
@@ -518,7 +519,7 @@ function drPainel_montando(){
       ${rem.length?`<div class="dr-chips">${rem.map(t=>`<button type="button" class="dr-chip r dr-chip-bt" aria-label="Manter o talhão ${esc(t)} no projeto" onclick="drManterTalhao(${Number(t)})">${esc(t)}</button>`).join('')}</div>`:'<p class="dr-msg-l">Use a ferramenta Remover no mapa.</p>'}
       ${rem.some(t=>props.get(t)?.status==='fora_da_base')?'<div class="dr-nota"><span aria-hidden="true" class="ico">wrong_location</span><span>Talhões fora da Base já vêm marcados para sair. Clique no número para manter.</span></div>':''}
       <div class="dr-nota"><span aria-hidden="true" class="ico">info</span><span>A prévia mostra a fazenda inteira: os talhões de antes e os novos. Você confere antes de publicar.</span></div>`,
-    rodape:`<button class="dr-btn" ${n?'':'disabled'} onclick="drGerarNormal()"><span aria-hidden="true" class="ico">play_arrow</span> Gerar prévia</button>`};
+    rodape:`${bloqueio?`<p class="dr-msg-l" role="status">${esc(bloqueio)}</p>`:''}<button class="dr-btn" ${n&&!bloqueio?'':'disabled'} onclick="drGerarNormal()"><span aria-hidden="true" class="ico">play_arrow</span> Gerar prévia</button>`};
 }
 
 // Área de soltar da infestação: a mesma no painel da Catação e na prévia (rótulo e dica mudam).

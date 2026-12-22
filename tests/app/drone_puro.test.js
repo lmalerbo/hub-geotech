@@ -1553,3 +1553,50 @@ test('sem "agora": drEnvioPendente, drEnvioTravado e drAgenteParado usam a hora 
   assert.strictEqual(ctx.drAgenteParado(minReal(5)), null);
   assert.match(ctx.drAgenteParado(minReal(30)), /^\d{2}:\d{2}$/);
 });
+
+// ── Shape de ajuste ainda na fila: o botão Gerar prévia espera ──
+test('drBloqueioShape: só bloqueia quando há talhão de shape e o envio não está ok', () => {
+  assert.strictEqual(ctx.drBloqueioShape([], null), null);
+  assert.strictEqual(ctx.drBloqueioShape([], { status: 'fila' }), null);
+  assert.strictEqual(ctx.drBloqueioShape([3], null), 'Envie o shape de ajuste para gerar a prévia.');
+  assert.strictEqual(ctx.drBloqueioShape([3], undefined), 'Envie o shape de ajuste para gerar a prévia.');
+  assert.strictEqual(ctx.drBloqueioShape([3], { status: 'erro' }), 'O shape de ajuste deu erro. Envie outro para gerar a prévia.');
+  assert.strictEqual(ctx.drBloqueioShape([3], { status: 'ok' }), null);
+  assert.strictEqual(ctx.drBloqueioShape([3], { status: 'fila' }), 'Aguardando a leitura do shape de ajuste…');
+  assert.strictEqual(ctx.drBloqueioShape([3], { status: 'processando' }), 'Aguardando a leitura do shape de ajuste…');
+});
+
+function montarComShape(status, agente = '') {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], envios: [{ id: 55, tipo: 'ajuste', solicitacao_id: 1, status, enviado_em: minReal(5) }], agente });
+  D.sel = new Map([[3, 'shape']]);
+  D.rem = new Set();
+  D.ajusteId = 55;
+  return ctx.drPainel_montando();
+}
+
+test('painel de montagem: shape na fila desabilita Gerar prévia e explica no rodapé', () => {
+  const p = montarComShape('fila');
+  assert.match(p.rodape, /<button class="dr-btn" disabled /);
+  assert.match(p.rodape, /<p class="dr-msg-l" role="status">Aguardando a leitura do shape de ajuste…<\/p>/);
+});
+
+test('painel de montagem: shape ok libera Gerar prévia e some o aviso', () => {
+  const p = montarComShape('ok');
+  assert.doesNotMatch(p.rodape, /disabled/);
+  assert.doesNotMatch(p.rodape, /role="status"/);
+});
+
+test('painel de montagem: shape com erro mantém bloqueado; agente parado aparece no corpo', () => {
+  const p = montarComShape('erro', minReal(40));
+  assert.match(p.rodape, /disabled/);
+  assert.match(p.rodape, /O shape de ajuste deu erro\. Envie outro para gerar a prévia\./);
+  assert.match(p.corpo, /O agente está parado desde/);
+});
+
+test('painel de montagem sem shape: botão segue só o número de talhões', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal] });
+  D.sel = new Map([[3, 'sistema']]); D.rem = new Set(); D.ajusteId = null;
+  const p = ctx.drPainel_montando();
+  assert.doesNotMatch(p.rodape, /disabled/);
+  assert.doesNotMatch(p.rodape, /role="status"/);
+});
