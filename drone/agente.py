@@ -57,13 +57,19 @@ def publicar_uma(banco, gh) -> bool:
     return True
 
 
-def processar_um_envio(banco) -> bool:
+def processar_um_envio(banco, c=None) -> bool:
     e = banco.pegar_envio()
     if not e:
         return False
     _log(f"envio {e['id']} ({e['tipo']}, fazenda {e['cod_faz']})")
+    arquivo_base = None
+    if e['tipo'] == 'ajuste' and c:
+        try:
+            arquivo_base = arquivo_mais_recente(c['base_talhoes_pasta'], c['base_talhoes_padrao'])[1]
+        except Exception as erro:
+            _log(f'  Base de Talhões não encontrada para a cobertura: {erro}')
     try:
-        _log('  ' + processar_envio(e, banco, PASTA_TRABALHO))
+        _log('  ' + processar_envio(e, banco, PASTA_TRABALHO, arquivo_base))
         aviso = None
         if e['tipo'] == 'infestacao' and e.get('gerar_ao_terminar'):
             try:
@@ -95,7 +101,7 @@ def ciclo(banco, gh, c) -> bool:
         banco.rpc('drone_avisos_limpar')             # "Publicado" some do sininho depois de 7 dias
     except Exception as e:   # Storage/banco fora não pode travar a fila
         _log(f'limpeza de prévias/avisos falhou: {e}')
-    trabalhou = processar_um_envio(banco)
+    trabalhou = processar_um_envio(banco, c)
     trabalhou = gerar_uma(banco, c) or trabalhou
     return publicar_uma(banco, gh) or trabalhou
 

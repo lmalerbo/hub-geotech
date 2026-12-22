@@ -146,6 +146,9 @@ class DroneBanco(Hub):
     def gravar_ajuste(self, envio_id, geoms):
         self.rpc('drone_gravar_ajuste', {'p_envio_id': envio_id, 'p_wkts': [g.wkt for g in geoms]})
 
+    def gravar_cobertura_ajuste(self, envio_id, talhoes):
+        self.rpc('drone_gravar_cobertura_ajuste', {'p_envio_id': envio_id, 'p_talhoes': talhoes})
+
     def baixar_envio(self, caminho: str, local: Path) -> Path:
         r = requests.get(f'{self.storage}/object/drone-envios/{caminho}', headers=self._storage_headers(), timeout=120)
         self._checar(r, 'storage')

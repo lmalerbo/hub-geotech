@@ -56,7 +56,7 @@ def _envio(tipo='infestacao', gerar=True):
 
 
 def _lendo_ok(monkeypatch):
-    monkeypatch.setattr('drone.agente.processar_envio', lambda e, b, p: 'lido')
+    monkeypatch.setattr('drone.agente.processar_envio', lambda e, b, p, base=None: 'lido')
 
 
 def test_envio_com_marca_encadeia_antes_de_concluir(monkeypatch):
@@ -91,7 +91,7 @@ def test_encadeamento_falho_conclui_ok_com_motivo(monkeypatch):
 
 
 def test_envio_com_erro_nao_encadeia(monkeypatch):
-    def lendo(e, b, p):
+    def lendo(e, b, p, base=None):
         raise ErroGeracao('x.shp não tem nenhuma feição.')
     monkeypatch.setattr('drone.agente.processar_envio', lendo)
     b = _BancoEnvio(_envio())
@@ -118,3 +118,56 @@ def test_encadear_geracao_usa_texto_bruto_se_nao_for_json():
     b = _BancoRpcFalha(RuntimeError('drone_encadear_geracao: timeout'))
     with pytest.raises(ErroGeracao, match='timeout'):
         b.encadear_geracao(7)
+
+
+def test_ajuste_recebe_a_base_do_dia(monkeypatch):
+    from pathlib import Path
+    base_chamada = {}
+
+    def fake_arquivo_mais_recente(pasta, padrao):
+        return (None, Path('B.shp'))
+
+    def fake_processar_envio(e, b, p, base=None):
+        base_chamada['base'] = base
+        return 'lido'
+
+    monkeypatch.setattr('drone.agente.arquivo_mais_recente', fake_arquivo_mais_recente)
+    monkeypatch.setattr('drone.agente.processar_envio', fake_processar_envio)
+
+    b = _BancoEnvio(_envio(tipo='ajuste', gerar=False))
+    assert agente.processar_um_envio(b, {'base_talhoes_pasta': 'x', 'base_talhoes_padrao': '*.shp'}) is True
+    assert base_chamada['base'] == Path('B.shp')
+    assert b.chamadas == [('concluir', 7, 'ok', None)]
+
+
+def test_base_ausente_nao_impede_ler_o_ajuste(monkeypatch):
+    from drone.erros import ErroGeracao
+
+    def fake_arquivo_mais_recente(pasta, padrao):
+        raise ErroGeracao('Nenhum arquivo da Base')
+
+    def fake_processar_envio(e, b, p, base=None):
+        assert base is None
+        return 'lido'
+
+    monkeypatch.setattr('drone.agente.arquivo_mais_recente', fake_arquivo_mais_recente)
+    monkeypatch.setattr('drone.agente.processar_envio', fake_processar_envio)
+
+    b = _BancoEnvio(_envio(tipo='ajuste', gerar=False))
+    agente.processar_um_envio(b, {'base_talhoes_pasta': 'x', 'base_talhoes_padrao': '*.shp'})
+    assert b.chamadas == [('concluir', 7, 'ok', None)]
+
+
+def test_envio_que_nao_e_ajuste_nao_procura_a_base(monkeypatch):
+    def fake_arquivo_mais_recente(pasta, padrao):
+        raise AssertionError('arquivo_mais_recente não deve ser chamado para obstáculos')
+
+    def fake_processar_envio(e, b, p, base=None):
+        return 'lido'
+
+    monkeypatch.setattr('drone.agente.arquivo_mais_recente', fake_arquivo_mais_recente)
+    monkeypatch.setattr('drone.agente.processar_envio', fake_processar_envio)
+
+    b = _BancoEnvio(_envio(tipo='obstaculos', gerar=False))
+    agente.processar_um_envio(b, {'base_talhoes_pasta': 'x', 'base_talhoes_padrao': '*.shp'})
+    assert b.chamadas == [('concluir', 7, 'ok', None)]

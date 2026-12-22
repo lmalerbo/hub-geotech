@@ -5,6 +5,8 @@ from pathlib import Path
 
 from drone.erros import ErroGeracao
 from drone.insumos import classe_pelo_nome, ler_shapefile
+from drone.montagem import talhoes_cobertos
+from drone.base_talhoes import talhoes_da_fazenda
 
 
 def shapefiles(arquivos: list, pasta: Path) -> list:
@@ -19,7 +21,7 @@ def shapefiles(arquivos: list, pasta: Path) -> list:
                    and not p.name.startswith('._') and '__MACOSX' not in p.parts}, key=lambda p: p.name)
 
 
-def processar_envio(envio: dict, banco, pasta: Path) -> str:
+def processar_envio(envio: dict, banco, pasta: Path, arquivo_base=None) -> str:
     pasta = Path(pasta) / f"envio-{envio['id']}"
     locais = [banco.baixar_envio(c, pasta / 'arquivos' / c.split('/')[-1]) for c in envio['arquivos']]
     shps = shapefiles(locais, pasta / 'extraidos')
@@ -52,4 +54,13 @@ def processar_envio(envio: dict, banco, pasta: Path) -> str:
         banco.gravar_infestacao(envio['solicitacao_id'], None, nomes, geoms, usuario=usuario, envio_id=envio['id'])
         return f'infestação: {len(geoms)} feições de {len(lidos)} camada(s)'
     banco.gravar_ajuste(envio['id'], geoms)
-    return f'shape de ajuste: {len(geoms)} feições'
+    texto = f'shape de ajuste: {len(geoms)} feições'
+    if arquivo_base is None:
+        return f'{texto}; cobertura não calculada: sem a Base de Talhões'
+    try:
+        talhoes = talhoes_da_fazenda(Path(arquivo_base), cod)
+        cob = talhoes_cobertos(geoms, talhoes)
+        banco.gravar_cobertura_ajuste(envio['id'], cob)
+        return f"{texto}; talhões cobertos: {', '.join(map(str, cob)) or 'nenhum'}"
+    except Exception as e:  # cobertura é só aviso; não pode derrubar o envio
+        return f'{texto}; cobertura não calculada: {e}'
