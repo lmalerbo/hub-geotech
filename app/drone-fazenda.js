@@ -310,7 +310,7 @@ function drSelecionarSemProjeto(){
 
 // Fonte de um talhão (Sistema | Shape), pelo seletor da linha do painel.
 function drFonteTalhao(n,f){if(!DR.sel.has(n))return;DR.sel.set(n,f);drAtualizarSelecaoMapa();drPainelLateral();}
-// Envio de ajuste da montagem atual.
+// Envio do shape de ajuste da montagem ({status:'fila'} até a lista de envios trazê-lo); null sem envio.
 function drEnvioAjuste(){return DR.ajusteId?(DR.info.envios.find(e=>e.id===DR.ajusteId)||{status:'fila'}):null;}
 // Fonte de todos os talhões da seleção (Sistema | Shape).
 function drFonteTodos(f){DR.sel.forEach((_,n)=>{DR.sel.set(n,f);});drAtualizarSelecaoMapa();drPainelLateral();}
@@ -427,12 +427,9 @@ function drRevisoesFechar(){
 
 // ── ferramentas, dica, Camadas e legenda do mapa (S4.4) ──
 function drFerramenta(qual){
-  if(qual==='todos'){
-    const r=drTodosTalhoes(DR.geo,DR.sel,DR.rem);DR.sel=r.sel;DR.rem=r.rem;DR.modoRemover=false;
-    drAtualizarSelecaoMapa();drPainelLateral();return;
-  }
   if(qual==='semprojeto')return drSelecionarSemProjeto();
-  if(qual==='limpar'){DR.sel=new Map();DR.rem=new Set();}
+  if(qual==='todos'){const r=drTodosTalhoes(DR.geo,DR.sel,DR.rem);DR.sel=r.sel;DR.rem=r.rem;DR.modoRemover=false;}   // a Base inteira, de volta ao modo Incluir
+  else if(qual==='limpar'){DR.sel=new Map();DR.rem=new Set();}
   else DR.modoRemover=qual==='remover';
   drAtualizarSelecaoMapa();drPainelLateral();
 }
@@ -523,10 +520,12 @@ function drPainel_montando(){
       <span aria-hidden="true" class="ico">upload_file</span><span>Arraste o shape de ajuste ${shape.length===1?'do talhão':'dos talhões'} ${esc(shape.join(', '))}</span>
       <small>.shp + .shx + .dbf + .prj, ou .zip</small><small>${esc(drRotuloShape(ev))}</small>${ev&&ev.status==='erro'?`<span class="dr-err">${esc(ev.erro)}</span>`:''}</button>`:'';
   const n=inc.length+rem.length,bloqueio=drBloqueioShape(shape,ev,nao);
-  const fonteTodos=inc.length>=2?`<div class="dr-linha"><span class="dr-linha-t">Fonte de todos</span><span class="dr-seg" role="group" aria-label="Fonte de todos os talhões">
-    <button type="button" aria-pressed="${drFonteDeTodos(DR.sel)==='sistema'}" class="${drFonteDeTodos(DR.sel)==='sistema'?'on':''}" data-foco="todos-s" onclick="drFonteTodos('sistema')">Sistema</button>
-    <button type="button" aria-pressed="${drFonteDeTodos(DR.sel)==='shape'}" class="${drFonteDeTodos(DR.sel)==='shape'?'on':''}" data-foco="todos-h" onclick="drFonteTodos('shape')">Shape</button></span></div>`:'';
-  const aviso=nao.length?`<div class="dr-nota aviso" role="status"><span aria-hidden="true" class="ico">error</span><span>O shape não cobre ${drPlural(nao.length,'talhão','talhões')}: ${esc(nao.join(', '))}. ${(()=>{const temComProjeto=nao.some(t=>props.get(t)?.status==='com_projeto');if(temComProjeto)return'<button type="button" class="dr-linkbtn" data-foco="cob-tirar" onclick="drResolverCobertura(\'tirar\')">Tirar do projeto</button> · <button type="button" class="dr-linkbtn" data-foco="cob-manter" onclick="drResolverCobertura(\'manter\')">Deixar como estão</button>';return'<button type="button" class="dr-linkbtn" data-foco="cob-manter" onclick="drResolverCobertura(\'manter\')">Tirar da seleção</button>';})()}</span></div>`:'';
+  const ft=drFonteDeTodos(DR.sel),segTodos=(f,k,r)=>`<button type="button" aria-pressed="${ft===f}" class="${ft===f?'on':''}" data-foco="todos-${k}" onclick="drFonteTodos('${f}')">${r}</button>`;
+  const fonteTodos=inc.length>=2?`<div class="dr-linha"><span class="dr-linha-t">Fonte de todos</span><span class="dr-seg" role="group" aria-label="Fonte de todos os talhões">${segTodos('sistema','s','Sistema')}${segTodos('shape','h','Shape')}</span></div>`:'';
+  // Shape lido que não cobre talhões em Shape: com projeto, dá para tirar do projeto; sem, só tirar da seleção.
+  const btCob=(acao,k,r)=>`<button type="button" class="dr-linkbtn" data-foco="cob-${k}" onclick="drResolverCobertura('${acao}')">${r}</button>`;
+  const botoesCob=nao.some(t=>props.get(t)?.status==='com_projeto')?`${btCob('tirar','tirar','Tirar do projeto')} · ${btCob('manter','manter','Deixar como estão')}`:btCob('manter','manter','Tirar da seleção');
+  const aviso=nao.length?`<div class="dr-nota aviso" role="status"><span aria-hidden="true" class="ico">error</span><span>O shape não cobre ${drPlural(nao.length,'talhão','talhões')}: ${esc(nao.join(', '))}. ${botoesCob}</span></div>`:'';
   return{sobre:'Nova revisão',titulo:`Normal · Rev${drRevProx('normal')}`,
     corpo:`${DR.notaCorrecao?`<div class="dr-nota" role="status"><span aria-hidden="true" class="ico">error</span><span>${esc(DR.notaCorrecao)}</span></div>`:''}
       ${drAvisoAgenteHtml()}
