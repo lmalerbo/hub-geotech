@@ -9,6 +9,7 @@ vm.createContext(ctx);
 for (const f of ['drone-dados', 'drone-previa', 'drone-inicio', 'drone-fazenda', 'drone-obstaculos'])
   vm.runInContext(fs.readFileSync(__dirname + '/../../app/' + f + '.js', 'utf8'), ctx);
 ctx.esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const drAtualizarSelecaoMapaOriginal = ctx.drAtualizarSelecaoMapa;
 
 test('Catação pode gerar de novo depois de descartar ou dar erro', () => {
   assert.strictEqual(ctx.drPodeGerarCatacao({ status: 'solicitado' }), true);
@@ -1662,4 +1663,110 @@ test('drBloqueioShape: não cobertos travam só com o envio ok', () => {
   assert.strictEqual(ctx.drBloqueioShape([3], { status: 'fila' }, [3]), 'Aguardando a leitura do shape de ajuste…');
   assert.strictEqual(ctx.drBloqueioShape([3], { status: 'ok' }, []), null);
   assert.strictEqual(ctx.drBloqueioShape([3], { status: 'ok' }), null);
+});
+
+// ── drPainel_montando: Todos, Fonte de todos, aviso de não cobertos, destaque no mapa ──
+
+function montarComNaoCobertos({ statusProj4 = 'com_projeto', talhoesCobertos = [3], agente = '' } = {}) {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], envios: [{ id: 55, tipo: 'ajuste', solicitacao_id: 1, status: 'ok', enviado_em: minReal(5), talhoes_cobertos: talhoesCobertos }], agente });
+  D.geo.features = [
+    { properties: { camada: 'talhao', talhao: 3, status: 'com_projeto', area_ha: 10 } },
+    { properties: { camada: 'talhao', talhao: 4, status: statusProj4, area_ha: 10 } },
+    { properties: { camada: 'obstaculo' } }
+  ];
+  D.sel = new Map([[3, 'shape'], [4, 'shape']]);
+  D.rem = new Set();
+  D.ajusteId = 55;
+  return ctx.drPainel_montando();
+}
+
+test('painel: shape ok que não cobre um talhão avisa e trava', () => {
+  DRV.destaque = new Set(); DRV.rem = new Set(); DRV.modoRemover = false;
+  const p = montarComNaoCobertos({ statusProj4: 'com_projeto', talhoesCobertos: [3] });
+  assert.ok(p.corpo.includes('O shape não cobre 1 talhão: 4.'), 'aviso de não cobertos');
+  assert.ok(p.corpo.includes('Tirar do projeto'), 'botão Tirar do projeto');
+  assert.ok(p.corpo.includes('Deixar como estão'), 'botão Deixar como estão');
+  assert.match(p.rodape, /disabled/);
+  assert.ok(p.rodape.includes('Resolva os talhões que o shape não cobre.'), 'bloqueio no rodapé');
+});
+
+test('painel: não coberto só sem projeto mostra um botão', () => {
+  DRV.destaque = new Set(); DRV.rem = new Set(); DRV.modoRemover = false;
+  const p = montarComNaoCobertos({ statusProj4: 'sem_projeto', talhoesCobertos: [3] });
+  assert.ok(p.corpo.includes('Tirar da seleção'), 'botão Tirar da seleção');
+  assert.ok(!p.corpo.includes('Deixar como estão'), 'sem botão Deixar como estão');
+  assert.ok(!p.corpo.includes('Tirar do projeto'), 'sem botão Tirar do projeto');
+});
+
+test('painel: envio sem lista não avisa', () => {
+  DRV.destaque = new Set(); DRV.rem = new Set(); DRV.modoRemover = false;
+  const p = montarComNaoCobertos({ talhoesCobertos: null });
+  assert.ok(!p.corpo.includes('não cobre'), 'sem aviso de não cobertos');
+  assert.ok(!p.rodape.match(/disabled/), 'sem disabled no rodapé');
+});
+
+test('painel: Fonte de todos com 2 ou mais talhões', () => {
+  DRV.destaque = new Set(); DRV.rem = new Set(); DRV.modoRemover = false;
+  const D = montarDR({ doc: 'normal', sols: [solNormal] });
+  D.sel = new Map([[3, 'sistema'], [4, 'sistema']]);
+  D.ajusteId = null;
+  D.geo.features = [
+    { properties: { camada: 'talhao', talhao: 3, status: 'com_projeto', area_ha: 10 } },
+    { properties: { camada: 'talhao', talhao: 4, status: 'com_projeto', area_ha: 10 } }
+  ];
+  let p = ctx.drPainel_montando();
+  assert.ok(p.corpo.includes('Fonte de todos'), 'tem Fonte de todos');
+  assert.match(p.corpo, /aria-pressed="true"[^>]*data-foco="todos-s"/, 'botão Sistema pressionado');
+  D.sel = new Map([[3, 'sistema']]);
+  p = ctx.drPainel_montando();
+  assert.ok(!p.corpo.includes('Fonte de todos'), 'sem Fonte de todos com 1 talhão');
+});
+
+test('ferramentas: Todos depois de Sem projeto', () => {
+  const h = ctx.drFerramentasHtml();
+  assert.ok(h.includes("drFerramenta('todos')"), 'tem botão Todos');
+  assert.ok(h.indexOf("drFerramenta('todos')") > h.indexOf("drFerramenta('semprojeto')"), 'Todos depois de Sem projeto');
+  assert.ok(h.includes('done_all'), 'ícone done_all');
+});
+
+test('ferramenta Todos inclui a Base e volta ao modo Incluir', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal] });
+  D.geo.features = [
+    { properties: { camada: 'talhao', talhao: 3, status: 'com_projeto', area_ha: 10 } },
+    { properties: { camada: 'talhao', talhao: 4, status: 'sem_projeto', area_ha: 10 } }
+  ];
+  DRV.mapa = null;
+  DRV.modoRemover = true;
+  DRV.sel = new Map();
+  DRV.rem = new Set([3]);
+  const painelOriginal = ctx.drPainelLateral;
+  ctx.drPainelLateral = () => {};
+  try {
+    ctx.drFerramenta('todos');
+    const selOrdenado = [...DRV.sel].sort((a, b) => a[0] - b[0]);
+    assert.deepStrictEqual(selOrdenado.map(e => [...e]), [[3, 'sistema'], [4, 'sistema']]);
+    assert.strictEqual(DRV.rem.size, 0);
+    assert.strictEqual(DRV.modoRemover, false);
+  } finally {
+    ctx.drPainelLateral = painelOriginal;
+  }
+});
+
+test('mapa: não cobertos ficam destacados', () => {
+  DRV.destaque = new Set(); DRV.rem = new Set(); DRV.modoRemover = false;
+  const D = montarDR({ doc: 'normal', sols: [solNormal], envios: [{ id: 55, tipo: 'ajuste', solicitacao_id: 1, status: 'ok', enviado_em: minReal(5), talhoes_cobertos: [3] }] });
+  D.geo.features = [
+    { properties: { camada: 'talhao', talhao: 3, status: 'com_projeto', area_ha: 10 } },
+    { properties: { camada: 'talhao', talhao: 4, status: 'com_projeto', area_ha: 10 } }
+  ];
+  D.sel = new Map([[3, 'shape'], [4, 'shape']]);
+  D.rem = new Set();
+  D.ajusteId = 55;
+  ctx.drAtualizarSelecaoMapa = drAtualizarSelecaoMapaOriginal;
+  const reg = [];
+  DRV.mapa = { getSource: () => ({}), setFeatureState: (a, b) => reg.push([a.id, b.destaque]) };
+  ctx.drAtualizarSelecaoMapa();
+  assert.ok(reg.some(([id, dest]) => id === 4 && dest === true), 'talhão 4 destacado');
+  assert.ok(reg.some(([id, dest]) => id === 3 && dest === false), 'talhão 3 não destacado');
+  DRV.mapa = null;
 });

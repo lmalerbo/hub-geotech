@@ -38,8 +38,8 @@ async function drCarregarFazenda(){
     if(!drRespostaValida(minha,chave()))return;
     // Os 5 últimos envios da fazenda podem ser todos de obstáculos: o último de infestação da Catação aberta vem à parte.
     const [env,envInf]=await Promise.all([
-      sb.from('drone_envios').select('id,tipo,status,erro,enviado_em,arquivos,classe_m,solicitacao_id,gerar_ao_terminar').eq('cod_faz',cod).order('id',{ascending:false}).limit(5).then(drSemErro),
-      solCat?sb.from('drone_envios').select('id,tipo,status,erro,enviado_em,arquivos,classe_m,solicitacao_id,gerar_ao_terminar').eq('tipo','infestacao').eq('solicitacao_id',solCat.id).order('id',{ascending:false}).limit(1).then(drSemErro):{data:[]}]);
+      sb.from('drone_envios').select('id,tipo,status,erro,enviado_em,arquivos,classe_m,solicitacao_id,gerar_ao_terminar,talhoes_cobertos').eq('cod_faz',cod).order('id',{ascending:false}).limit(5).then(drSemErro),
+      solCat?sb.from('drone_envios').select('id,tipo,status,erro,enviado_em,arquivos,classe_m,solicitacao_id,gerar_ao_terminar,talhoes_cobertos').eq('tipo','infestacao').eq('solicitacao_id',solCat.id).order('id',{ascending:false}).limit(1).then(drSemErro):{data:[]}]);
     if(!drRespostaValida(minha,chave()))return;
     const envios=[...(env.data||[])];
     (envInf.data||[]).forEach(e=>{if(!envios.some(x=>x.id===e.id))envios.push(e);});
@@ -278,9 +278,11 @@ function drAtualizarSelecaoMapa(){
   const m=DR.mapa;if(!m||!m.getSource('tal'))return;
   const {ger}=drAtual(),gerando=new Set(drTalhoesGerando(ger)),
     novos=new Set(ger&&ger.status==='pronta'?((ger.escopo&&ger.escopo.incluir)||[]).map(i=>i.talhao):[]);
+  const naoCobertos=new Set(drNaoCobertos(DR.sel,DR.info?drEnvioAjuste():null));
+  const dest=new Set([...DR.destaque,...naoCobertos]);
   DR.geo.features.filter(f=>f.properties.camada==='talhao').forEach(f=>{
     const n=f.properties.talhao;
-    m.setFeatureState({source:'tal',id:n},{sel:DR.sel.has(n),rem:DR.rem.has(n),ger:gerando.has(n),novo:novos.has(n),destaque:DR.destaque.has(n)});
+    m.setFeatureState({source:'tal',id:n},{sel:DR.sel.has(n),rem:DR.rem.has(n),ger:gerando.has(n),novo:novos.has(n),destaque:dest.has(n)});
   });
 }
 
@@ -308,6 +310,12 @@ function drSelecionarSemProjeto(){
 
 // Fonte de um talhão (Sistema | Shape), pelo seletor da linha do painel.
 function drFonteTalhao(n,f){if(!DR.sel.has(n))return;DR.sel.set(n,f);drAtualizarSelecaoMapa();drPainelLateral();}
+// Envio de ajuste da montagem atual.
+function drEnvioAjuste(){return DR.ajusteId?(DR.info.envios.find(e=>e.id===DR.ajusteId)||{status:'fila'}):null;}
+// Fonte de todos os talhões da seleção (Sistema | Shape).
+function drFonteTodos(f){DR.sel.forEach((_,n)=>{DR.sel.set(n,f);});drAtualizarSelecaoMapa();drPainelLateral();}
+// Resolve os talhões que o shape não cobre (acao 'tirar' | 'manter').
+function drResolverCobertura(acao){const r=drResolverNaoCobertos(DR.sel,DR.rem,drNaoCobertos(DR.sel,drEnvioAjuste()),drTalhaoProps(),acao);DR.sel=r.sel;DR.rem=r.rem;drAtualizarSelecaoMapa();drPainelLateral();}
 // Arrastar arquivos para a área do painel: o mesmo fluxo do botão.
 function drSoltar(e,tipo){
   e.preventDefault();
@@ -419,6 +427,10 @@ function drRevisoesFechar(){
 
 // ── ferramentas, dica, Camadas e legenda do mapa (S4.4) ──
 function drFerramenta(qual){
+  if(qual==='todos'){
+    const r=drTodosTalhoes(DR.geo,DR.sel,DR.rem);DR.sel=r.sel;DR.rem=r.rem;DR.modoRemover=false;
+    drAtualizarSelecaoMapa();drPainelLateral();return;
+  }
   if(qual==='semprojeto')return drSelecionarSemProjeto();
   if(qual==='limpar'){DR.sel=new Map();DR.rem=new Set();}
   else DR.modoRemover=qual==='remover';
@@ -429,6 +441,7 @@ function drFerramentasHtml(){
     <button aria-pressed="${!!DR.modoRemover}" onclick="drFerramenta('remover')"><span aria-hidden="true" class="ico">remove_circle</span>Remover</button>
     <span class="dr-ferr-sep" aria-hidden="true"></span>
     <button onclick="drFerramenta('semprojeto')"><span aria-hidden="true" class="ico">select_all</span>Sem projeto</button>
+    <button onclick="drFerramenta('todos')"><span aria-hidden="true" class="ico">done_all</span>Todos</button>
     <button onclick="drFerramenta('limpar')"><span aria-hidden="true" class="ico">deselect</span>Limpar</button>`;
 }
 function drDicaHtml(est){
@@ -499,7 +512,8 @@ function drPainel_montando(){
   const inc=[...DR.sel].sort((a,b)=>a[0]-b[0]),rem=[...DR.rem].sort((a,b)=>a-b),props=drTalhaoProps();
   const ha=n=>props.get(n)?.area_ha||0,soma=inc.reduce((s,[n])=>s+ha(n),0);
   const shape=inc.filter(([,f])=>f==='shape').map(([n])=>n);
-  const ev=DR.ajusteId?(DR.info.envios.find(e=>e.id===DR.ajusteId)||{status:'fila'}):null;
+  const ev=drEnvioAjuste();
+  const nao=drNaoCobertos(DR.sel,ev);
   const linhas=inc.map(([n,f])=>`<div class="dr-linha"><span class="dr-chip">${esc(n)}</span>
       <span class="dr-linha-t">${esc(drSituacaoTalhao(props.get(n)||{}))} · ${fmtNum(ha(n))} ha</span>
       <span class="dr-seg" role="group" aria-label="Fonte do talhão ${esc(n)}">
@@ -508,13 +522,19 @@ function drPainel_montando(){
   const solta=shape.length?`<button type="button" class="dr-solta" data-foco="solta" onclick="drEnviar('ajuste')" ondragover="event.preventDefault()" ondrop="drSoltar(event,'ajuste')">
       <span aria-hidden="true" class="ico">upload_file</span><span>Arraste o shape de ajuste ${shape.length===1?'do talhão':'dos talhões'} ${esc(shape.join(', '))}</span>
       <small>.shp + .shx + .dbf + .prj, ou .zip</small><small>${esc(drRotuloShape(ev))}</small>${ev&&ev.status==='erro'?`<span class="dr-err">${esc(ev.erro)}</span>`:''}</button>`:'';
-  const n=inc.length+rem.length,bloqueio=drBloqueioShape(shape,ev);
+  const n=inc.length+rem.length,bloqueio=drBloqueioShape(shape,ev,nao);
+  const fonteTodos=inc.length>=2?`<div class="dr-linha"><span class="dr-linha-t">Fonte de todos</span><span class="dr-seg" role="group" aria-label="Fonte de todos os talhões">
+    <button type="button" aria-pressed="${drFonteDeTodos(DR.sel)==='sistema'}" class="${drFonteDeTodos(DR.sel)==='sistema'?'on':''}" data-foco="todos-s" onclick="drFonteTodos('sistema')">Sistema</button>
+    <button type="button" aria-pressed="${drFonteDeTodos(DR.sel)==='shape'}" class="${drFonteDeTodos(DR.sel)==='shape'?'on':''}" data-foco="todos-h" onclick="drFonteTodos('shape')">Shape</button></span></div>`:'';
+  const aviso=nao.length?`<div class="dr-nota aviso" role="status"><span aria-hidden="true" class="ico">error</span><span>O shape não cobre ${drPlural(nao.length,'talhão','talhões')}: ${esc(nao.join(', '))}. ${(()=>{const temComProjeto=nao.some(t=>props.get(t)?.status==='com_projeto');if(temComProjeto)return'<button type="button" class="dr-linkbtn" data-foco="cob-tirar" onclick="drResolverCobertura(\'tirar\')">Tirar do projeto</button> · <button type="button" class="dr-linkbtn" data-foco="cob-manter" onclick="drResolverCobertura(\'manter\')">Deixar como estão</button>';return'<button type="button" class="dr-linkbtn" data-foco="cob-manter" onclick="drResolverCobertura(\'manter\')">Tirar da seleção</button>';})()}</span></div>`:'';
   return{sobre:'Nova revisão',titulo:`Normal · Rev${drRevProx('normal')}`,
     corpo:`${DR.notaCorrecao?`<div class="dr-nota" role="status"><span aria-hidden="true" class="ico">error</span><span>${esc(DR.notaCorrecao)}</span></div>`:''}
       ${drAvisoAgenteHtml()}
       <div class="dr-cab-ln"><h3>Incluir ou refazer <span>· ${drPlural(inc.length,'talhão','talhões')}</span></h3>${inc.length?`<span>${fmtNum(soma)} ha</span>`:''}</div>
+      ${fonteTodos}
       ${linhas||'<p class="dr-msg-l">Nenhum talhão. Clique no mapa.</p>'}
       ${solta}
+      ${aviso}
       <div class="dr-cab-ln"><h3>Remover <span>· ${rem.length?drPlural(rem.length,'talhão','talhões'):'nenhum'}</span></h3></div>
       ${rem.length?`<div class="dr-chips">${rem.map(t=>`<button type="button" class="dr-chip r dr-chip-bt" aria-label="Manter o talhão ${esc(t)} no projeto" onclick="drManterTalhao(${Number(t)})">${esc(t)}</button>`).join('')}</div>`:'<p class="dr-msg-l">Use a ferramenta Remover no mapa.</p>'}
       ${rem.some(t=>props.get(t)?.status==='fora_da_base')?'<div class="dr-nota"><span aria-hidden="true" class="ico">wrong_location</span><span>Talhões fora da Base já vêm marcados para sair. Clique no número para manter.</span></div>':''}
