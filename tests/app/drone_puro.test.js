@@ -1803,3 +1803,18 @@ test('clique em Tirar do projeto: com projeto vai para Remover, sem projeto sai 
   assert.strictEqual(DRV.rem.size, 0);
   assert.strictEqual(ctx.drPainel_montando().corpo.includes('não cobre'), false);   // resolvido: o aviso some
 });
+
+test('depois de resolver o aviso, o foco vai para Gerar prévia (o botão clicado some)', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], envios: [{ id: 55, tipo: 'ajuste', solicitacao_id: 1, status: 'ok', enviado_em: minReal(5), talhoes_cobertos: [3] }] });
+  D.geo.features = [
+    { properties: { camada: 'talhao', talhao: 3, status: 'com_projeto', area_ha: 10 } },
+    { properties: { camada: 'talhao', talhao: 4, status: 'sem_projeto', area_ha: 10 } }
+  ];
+  D.mapa = null; D.ajusteId = 55; D.rem = new Set(); D.sel = new Map([[3, 'shape'], [4, 'shape']]);
+  const docOriginal = ctx.document, pedidos = []; let focou = false;
+  ctx.document = { querySelector: s => { pedidos.push(s); return { focus() { focou = true; } }; } };
+  try { comPainelMudo(() => ctx.drResolverCobertura('manter')); } finally { ctx.document = docOriginal; }
+  assert.deepStrictEqual(pedidos, ['[data-foco="gerar-normal"]:not([disabled])']);
+  assert.ok(focou, 'foco no Gerar prévia');
+  assert.ok(ctx.drPainel_montando().rodape.includes('data-foco="gerar-normal"'), 'o botão tem a marca de foco');
+});

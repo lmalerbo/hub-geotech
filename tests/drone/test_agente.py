@@ -171,3 +171,28 @@ def test_envio_que_nao_e_ajuste_nao_procura_a_base(monkeypatch):
     b = _BancoEnvio(_envio(tipo='obstaculos', gerar=False))
     agente.processar_um_envio(b, {'base_talhoes_pasta': 'x', 'base_talhoes_padrao': '*.shp'})
     assert b.chamadas == [('concluir', 7, 'ok', None)]
+
+
+class _BancoCiclo:
+    def batimento(self):
+        pass
+
+    def rpc(self, nome, args=None):
+        pass
+
+
+def test_ciclo_repassa_a_configuracao_a_leitura_de_envios(monkeypatch):
+    # Sem a configuração, a leitura do ajuste não acha a Base e a cobertura some em silêncio.
+    recebido = []
+
+    def fake_processar_um_envio(banco, c=None):
+        recebido.append(c)
+        return False
+
+    monkeypatch.setattr('drone.agente.limpar_previas', lambda banco: None)
+    monkeypatch.setattr('drone.agente.processar_um_envio', fake_processar_um_envio)
+    monkeypatch.setattr('drone.agente.gerar_uma', lambda banco, c: False)
+    monkeypatch.setattr('drone.agente.publicar_uma', lambda banco, gh: False)
+    c = {'base_talhoes_pasta': 'pasta', 'base_talhoes_padrao': '*.shp'}
+    assert agente.ciclo(_BancoCiclo(), None, c) is False
+    assert recebido == [c]

@@ -315,7 +315,8 @@ function drEnvioAjuste(){return DR.ajusteId?(DR.info.envios.find(e=>e.id===DR.aj
 // Fonte de todos os talhões da seleção (Sistema | Shape).
 function drFonteTodos(f){DR.sel.forEach((_,n)=>{DR.sel.set(n,f);});drAtualizarSelecaoMapa();drPainelLateral();}
 // Resolve os talhões que o shape não cobre (acao 'tirar' | 'manter').
-function drResolverCobertura(acao){const r=drResolverNaoCobertos(DR.sel,DR.rem,drNaoCobertos(DR.sel,drEnvioAjuste()),drTalhaoProps(),acao);DR.sel=r.sel;DR.rem=r.rem;drAtualizarSelecaoMapa();drPainelLateral();}
+function drResolverCobertura(acao){const r=drResolverNaoCobertos(DR.sel,DR.rem,drNaoCobertos(DR.sel,drEnvioAjuste()),drTalhaoProps(),acao);DR.sel=r.sel;DR.rem=r.rem;drAtualizarSelecaoMapa();drPainelLateral();
+  document.querySelector?.('[data-foco="gerar-normal"]:not([disabled])')?.focus();} // o botão clicado some com o aviso; o foco vai para o passo seguinte
 // Arrastar arquivos para a área do painel: o mesmo fluxo do botão.
 function drSoltar(e,tipo){
   e.preventDefault();
@@ -538,7 +539,7 @@ function drPainel_montando(){
       ${rem.length?`<div class="dr-chips">${rem.map(t=>`<button type="button" class="dr-chip r dr-chip-bt" aria-label="Manter o talhão ${esc(t)} no projeto" onclick="drManterTalhao(${Number(t)})">${esc(t)}</button>`).join('')}</div>`:'<p class="dr-msg-l">Use a ferramenta Remover no mapa.</p>'}
       ${rem.some(t=>props.get(t)?.status==='fora_da_base')?'<div class="dr-nota"><span aria-hidden="true" class="ico">wrong_location</span><span>Talhões fora da Base já vêm marcados para sair. Clique no número para manter.</span></div>':''}
       <div class="dr-nota"><span aria-hidden="true" class="ico">info</span><span>A prévia mostra a fazenda inteira: os talhões de antes e os novos. Você confere antes de publicar.</span></div>`,
-    rodape:`${bloqueio?`<p class="dr-msg-l" role="status">${esc(bloqueio)}</p>`:''}<button class="dr-btn" ${n&&!bloqueio?'':'disabled'} onclick="drGerarNormal()"><span aria-hidden="true" class="ico">play_arrow</span> Gerar prévia</button>`};
+    rodape:`${bloqueio?`<p class="dr-msg-l" role="status">${esc(bloqueio)}</p>`:''}<button class="dr-btn" ${n&&!bloqueio?'':'disabled'} data-foco="gerar-normal" onclick="drGerarNormal()"><span aria-hidden="true" class="ico">play_arrow</span> Gerar prévia</button>`};
 }
 
 // Área de soltar da infestação: a mesma no painel da Catação e na prévia (rótulo e dica mudam).
