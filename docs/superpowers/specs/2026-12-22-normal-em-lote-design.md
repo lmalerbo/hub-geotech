@@ -115,8 +115,11 @@ O shape não cobre 3 talhões: 12, 15, 20.
 
 Só com autorização do Leo:
 
-1. Migration no banco via psql.
+1. Migration no banco via psql. **Ela vem antes do front**: o front novo pede a coluna `talhoes_cobertos` ao
+   ler os envios, e sem a coluna a leitura da fazenda falha (o PostgREST recusa coluna que não existe).
 2. `git pull` e reinício do agente (`drone_agente.cmd`) no servidor Geo.
 3. Merge no `main`, que publica o front.
 
-Qualquer ordem funciona. Até o agente novo rodar, os envios ficam sem a lista e o painel não avisa.
+Os passos 2 e 3 podem vir em qualquer ordem, desde que depois do 1. O agente novo rodando antes da migration
+também não quebra nada: a gravação da cobertura falha, vai só para o log e o envio fica `ok`, sem a lista. Até o
+agente novo ler um shape, os envios ficam sem a lista e o painel não avisa.
