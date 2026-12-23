@@ -7,7 +7,6 @@ from shapely.geometry import Point, box
 
 from drone.envios import processar_envio, shapefiles
 from drone.erros import ErroGeracao
-from drone.base_talhoes import talhoes_da_fazenda
 
 
 def _shp(pasta, nome, geoms, crs=31983):
@@ -111,10 +110,9 @@ def test_ajuste_grava_cobertura_com_a_base(tmp_path):
     b = _shp(o, 'ajuste.shp', [box(200010, 7550010, 200090, 7550090)])
     base = _base(tmp_path / 'base')
     banco = _Banco(o)
-    processar_envio(_envio(tmp_path, 'ajuste', _partes(b)), banco, tmp_path / 'w', arquivo_base=base)
-    assert ('cob', 5, [1]) in banco.gravados
-    # o texto devolvido contém "talhões cobertos: 1"
-    # (a função processar_envio não retorna o texto diretamente no teste, mas verificamos via gravados)
+    texto = processar_envio(_envio(tmp_path, 'ajuste', _partes(b)), banco, tmp_path / 'w', arquivo_base=base)
+    assert banco.gravados[-1] == ('cob', 5, [1])
+    assert 'talhões cobertos: 1' in texto
 
 
 def test_ajuste_com_base_ilegivel_fica_sem_cobertura(tmp_path):
