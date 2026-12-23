@@ -1770,3 +1770,36 @@ test('mapa: não cobertos ficam destacados', () => {
   assert.ok(reg.some(([id, dest]) => id === 3 && dest === false), 'talhão 3 não destacado');
   DRV.mapa = null;
 });
+
+// Os cliques do painel: o seletor "Fonte de todos" e os botões do aviso de cobertura.
+function comPainelMudo(fn) {
+  const original = ctx.drPainelLateral;
+  ctx.drPainelLateral = () => {};
+  try { fn(); } finally { ctx.drPainelLateral = original; }
+}
+
+test('clique em Fonte de todos troca todas as linhas', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal] });
+  D.mapa = null; D.sel = new Map([[3, 'sistema'], [4, 'shape']]); D.rem = new Set();
+  comPainelMudo(() => ctx.drFonteTodos('shape'));
+  assert.deepStrictEqual([...DRV.sel].map(e => [...e]), [[3, 'shape'], [4, 'shape']]);
+});
+
+test('clique em Tirar do projeto: com projeto vai para Remover, sem projeto sai da seleção', () => {
+  const D = montarDR({ doc: 'normal', sols: [solNormal], envios: [{ id: 55, tipo: 'ajuste', solicitacao_id: 1, status: 'ok', enviado_em: minReal(5), talhoes_cobertos: [3] }] });
+  D.geo.features = [
+    { properties: { camada: 'talhao', talhao: 3, status: 'com_projeto', area_ha: 10 } },
+    { properties: { camada: 'talhao', talhao: 4, status: 'com_projeto', area_ha: 10 } },
+    { properties: { camada: 'talhao', talhao: 7, status: 'sem_projeto', area_ha: 10 } }
+  ];
+  D.mapa = null; D.ajusteId = 55; D.rem = new Set();
+  D.sel = new Map([[3, 'shape'], [4, 'shape'], [7, 'shape']]);
+  comPainelMudo(() => ctx.drResolverCobertura('tirar'));
+  assert.deepStrictEqual([...DRV.sel].map(e => [...e]), [[3, 'shape']]);
+  assert.deepStrictEqual([...DRV.rem], [4]);
+  D.sel = new Map([[3, 'shape'], [4, 'shape']]); D.rem = new Set();
+  comPainelMudo(() => ctx.drResolverCobertura('manter'));
+  assert.deepStrictEqual([...DRV.sel].map(e => [...e]), [[3, 'shape']]);
+  assert.strictEqual(DRV.rem.size, 0);
+  assert.strictEqual(ctx.drPainel_montando().corpo.includes('não cobre'), false);   // resolvido: o aviso some
+});
